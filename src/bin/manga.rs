@@ -1,0 +1,87 @@
+//! The same tool for the command line.
+use anyhow::{Context, Result, bail};
+use manga::{folder, learn::Memory, letter, model::Settings, page};
+use std::sync::atomic::AtomicBool;
+
+const HELP: &str = "\
+manga translate FOLDER [--page NAME] [--redo] [--ltr] [--notes TEXT] [--model NAME] [--address URL]
+manga redraw    FOLDER [--page NAME]        draws again after you change the .json files
+manga learn     ENGLISH_FOLDER VIETNAMESE_FOLDER
+manga learn     LINES.txt                   lines like: Are you okay? = Có sao không?
+manga read      IMAGE [LANGUAGE]            shows the text it finds
+manga write     IMAGE NOTES.json OUT.png    draws one page";
+
+fn main() -> Result<()> {
+    let (mut names, mut settings) = (vec![], Settings::load());
+    let (mut only, mut redo) = (None, false);
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        let mut value = || args.next().with_context(|| format!("{arg} needs a value"));
+        match arg.as_str() {
+            "--ltr" => settings.left_to_right = true,
+            "--redo" => redo = true,
+            "--page" => only = Some(value()?),
+            "--notes" => settings.notes = value()?,
+            "--model" => settings.model = value()?,
+            "--address" => settings.address = value()?,
+            flag if flag.starts_with("--") => bail!("unknown option {flag}\n\n{HELP}"),
+            _ => names.push(arg),
+        }
+    }
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let (styles, memory) = (letter::styles()?, Memory::default());
+    match names[..] {
+        ["read", image] => print_blocks(image, "en-US"),
+        ["read", image, language] => print_blocks(image, language),
+        ["write", image, notes, out] => {
+            let blocks: Vec<page::Block> = serde_json::from_slice(&std::fs::read(notes)?)?;
+            let report = letter::write(image.as_ref(), &blocks, out.as_ref(), &styles)?;
+            println!("{}", report.lines.join("\n"));
+            report.no_room.iter().for_each(|t| println!("no room for: {t}"));
+            Ok(())
+        }
+        ["learn", english, vietnamese] => {
+            let (e, v) = (std::path::absolute(english)?, std::path::absolute(vietnamese)?);
+            println!("Learned {} lines", memory.from_pages(&e, &v)?);
+            Ok(())
+        }
+        ["learn", lines] => {
+            println!("Learned {} lines", memory.from_text(&std::path::absolute(lines)?)?);
+            Ok(())
+        }
+        [action @ ("translate" | "redraw"), folder] => {
+            let mut failed = 0;
+            for page in folder::open(&std::path::absolute(folder)?)? {
+                let wanted = match &only {
+                    Some(name) => *name == page.name(),
+                    None => action == "redraw" && page.done() || action == "translate" && (redo || !page.done()),
+                };
+                if !wanted {
+                    continue;
+                }
+                let done = if action == "redraw" {
+                    page.blocks().and_then(|b| folder::redraw(&page, &b, &styles, &memory))
+                } else {
+                    folder::translate(&page, &settings, &styles, &memory, &AtomicBool::new(false), |_, _| {})
+                };
+                match done {
+                    Ok(remarks) => println!("{} done {}", page.name(), remarks.join("; ")),
+                    Err(error) => {
+                        failed += 1;
+                        println!("{} FAILED: {error:#}", page.name());
+                    }
+                }
+            }
+            if failed > 0 { bail!("{failed} pages failed") } else { Ok(()) }
+        }
+        _ => {
+            println!("{HELP}");
+            Ok(())
+        }
+    }
+}
+
+fn print_blocks(image: &str, language: &str) -> Result<()> {
+    println!("{}", serde_json::to_string_pretty(&page::read(image.as_ref(), language)?)?);
+    Ok(())
+}

@@ -1,0 +1,531 @@
+//! Draws the Vietnamese text in the shape of its bubble or box.
+use crate::page::{self, Block, Color, Rect};
+use anyhow::{Context, Result, bail};
+use image::RgbaImage;
+use rustybuzz::{UnicodeBuffer, ttf_parser};
+use serde::Deserialize;
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{Arc, LazyLock, Mutex},
+};
+use tiny_skia::{FillRule, Paint, PathBuilder, PixmapMut, Stroke, Transform};
+use unicode_normalization::UnicodeNormalization;
+
+/// How one mood looks; see fonts.json.
+#[derive(Clone, Deserialize)]
+pub struct Style {
+    pub font: String,
+    pub squeeze: f64,
+    pub weight: f64,
+    pub size: f64,
+}
+
+pub type Styles = HashMap<String, Style>;
+
+pub fn fonts_file() -> PathBuf {
+    crate::data_dir().join("fonts.json")
+}
+
+/// The built-in styles, or the user's own fonts.json.
+pub fn styles() -> Result<Styles> {
+    let text = std::fs::read_to_string(fonts_file()).unwrap_or_else(|_| include_str!("../fonts.json").into());
+    let styles: Styles = serde_json::from_str(&text).context("fonts.json has a typing mistake")?;
+    if !styles.contains_key("speech") {
+        bail!("fonts.json has no \"speech\" style");
+    }
+    Ok(styles)
+}
+
+static FONTS: LazyLock<fontdb::Database> = LazyLock::new(|| {
+    let mut fonts = fontdb::Database::new();
+    fonts.load_system_fonts();
+    if let Some(local) = dirs::data_local_dir() {
+        fonts.load_fonts_dir(local.join("Microsoft/Windows/Fonts"));
+    }
+    // The PC version comes with a "fonts" folder next to it.
+    if let Some(beside) = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("fonts"))) {
+        fonts.load_fonts_dir(beside);
+    }
+    fonts
+});
+
+/// One lettering style: a font, how much it is narrowed, and how bold it is.
+#[derive(Clone)]
+pub struct Face {
+    pub name: String,
+    data: Arc<Vec<u8>>,
+    index: u32,
+    squeeze: f64,
+    weight: f64,
+    small: bool,
+    /// Height of a capital letter in font units.
+    capital: f64,
+}
+
+/// Font data by name, so that a page does not read the same file for every bubble.
+static LOADED: LazyLock<Mutex<HashMap<String, Option<(Arc<Vec<u8>>, u32)>>>> = LazyLock::new(Default::default);
+
+/// "000 Entrails BB [TeddyBear]" is called "000-Entrails-BB-TeddyBear" on a Mac.
+fn plain(name: &str) -> String {
+    name.chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
+fn load(name: &str) -> Option<(Arc<Vec<u8>>, u32)> {
+    let mut loaded = LOADED.lock().unwrap();
+    loaded
+        .entry(name.into())
+        .or_insert_with(|| {
+            let id = FONTS.faces().find(|f| plain(&f.post_script_name) == plain(name))?.id;
+            FONTS.with_face_data(id, |data, index| (Arc::new(data.to_vec()), index))
+        })
+        .clone()
+}
+
+impl Face {
+    fn open(name: &str, squeeze: f64, weight: f64) -> Option<Face> {
+        let (data, index) = load(name)?;
+        let font = ttf_parser::Face::parse(&data, index).ok()?;
+        let height = |c| Some(font.glyph_bounding_box(font.glyph_index(c)?)?.height() as f64);
+        let (a, capital) = (height('a')?, height('H')?);
+        // Comic fonts often draw capitals for small letters too, with a plain I.
+        let small = a > height('A')? * 0.85;
+        (capital > 0.0).then(|| Face { name: name.into(), data: data.clone(), index, squeeze, weight, small, capital })
+    }
+
+    /// The style's font if it has every letter, or else a common one that does.
+    pub fn choose(style: &Style, text: &str) -> Result<Face> {
+        let fallback = ["ChalkboardSE-Regular", "ComicSansMS", "HelveticaNeue-Bold", "Arial-BoldMT", "SegoeUI-Bold"];
+        (std::iter::once((style.font.as_str(), style.squeeze, style.weight)).chain(fallback.map(|f| (f, 1.0, 0.0))))
+            .filter_map(|(name, squeeze, weight)| Face::open(name, squeeze, weight))
+            .find(|face| face.has(text))
+            .context("found no font with Vietnamese letters")
+    }
+
+    fn has(&self, text: &str) -> bool {
+        let Ok(font) = ttf_parser::Face::parse(&self.data, self.index) else { return false };
+        self.set(text).chars().all(|c| c.is_whitespace() || font.glyph_index(c).is_some_and(|g| g.0 != 0))
+    }
+
+    fn set(&self, text: &str) -> String {
+        if self.small { text.to_lowercase() } else { text.to_uppercase() }.nfc().collect()
+    }
+
+    /// Pixels per font unit when capitals are this tall.
+    fn scale(&self, capitals: f64) -> f64 {
+        capitals / self.capital
+    }
+
+    fn shape(&self, text: &str) -> Option<rustybuzz::GlyphBuffer> {
+        let font = rustybuzz::Face::from_slice(&self.data, self.index)?;
+        let mut buffer = UnicodeBuffer::new();
+        buffer.push_str(text);
+        Some(rustybuzz::shape(&font, &[], buffer))
+    }
+
+    /// Width when capitals are one pixel tall.
+    fn width(&self, text: &str) -> f64 {
+        let glyphs = self.shape(text);
+        let units: i32 = glyphs.iter().flat_map(|g| g.glyph_positions()).map(|p| p.x_advance).sum();
+        units as f64 * self.squeeze / self.capital
+    }
+
+    fn draw(&self, canvas: &mut PixmapMut, text: &str, x: f64, base: f64, capitals: f64, ink: Color) {
+        let (Some(glyphs), Ok(font)) = (self.shape(text), ttf_parser::Face::parse(&self.data, self.index)) else {
+            return;
+        };
+        let scale = self.scale(capitals);
+        let mut pen = Pen { path: PathBuilder::new(), x, y: base, sx: scale * self.squeeze, sy: scale };
+        for (info, at) in glyphs.glyph_infos().iter().zip(glyphs.glyph_positions()) {
+            let (left, line) = (pen.x, pen.y);
+            pen.x += at.x_offset as f64 * pen.sx;
+            pen.y -= at.y_offset as f64 * pen.sy;
+            font.outline_glyph(ttf_parser::GlyphId(info.glyph_id as u16), &mut pen);
+            (pen.x, pen.y) = (left + at.x_advance as f64 * pen.sx, line);
+        }
+        let Some(path) = pen.path.finish() else { return };
+        let mut paint = Paint { anti_alias: true, ..Paint::default() };
+        paint.set_color_rgba8(ink[0] as u8, ink[1] as u8, ink[2] as u8, 255);
+        canvas.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+        if self.weight > 0.0 {
+            let width = self.weight / 100.0 * scale * font.units_per_em() as f64;
+            let stroke = Stroke { width: width as f32, ..Stroke::default() };
+            canvas.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+        }
+    }
+}
+
+struct Pen {
+    path: PathBuilder,
+    x: f64,
+    y: f64,
+    sx: f64,
+    sy: f64,
+}
+
+impl Pen {
+    fn at(&self, x: f32, y: f32) -> (f32, f32) {
+        ((self.x + x as f64 * self.sx) as f32, (self.y - y as f64 * self.sy) as f32)
+    }
+}
+
+impl ttf_parser::OutlineBuilder for Pen {
+    fn move_to(&mut self, x: f32, y: f32) {
+        let (x, y) = self.at(x, y);
+        self.path.move_to(x, y);
+    }
+    fn line_to(&mut self, x: f32, y: f32) {
+        let (x, y) = self.at(x, y);
+        self.path.line_to(x, y);
+    }
+    fn quad_to(&mut self, a: f32, b: f32, x: f32, y: f32) {
+        let ((a, b), (x, y)) = (self.at(a, b), self.at(x, y));
+        self.path.quad_to(a, b, x, y);
+    }
+    fn curve_to(&mut self, a: f32, b: f32, c: f32, d: f32, x: f32, y: f32) {
+        let ((a, b), (c, d), (x, y)) = (self.at(a, b), self.at(c, d), self.at(x, y));
+        self.path.cubic_to(a, b, c, d, x, y);
+    }
+    fn close(&mut self) {
+        self.path.close();
+    }
+}
+
+/// The empty space around one text, after the old text has been blanked.
+pub struct Room<'a> {
+    p: &'a RgbaImage,
+    color: Color,
+    text: Rect,
+    others: Vec<Rect>,
+    pub is_box: bool,
+    center: (f64, f64),
+    width: f64,
+    height: f64,
+    /// Halfway to the text above and below.
+    ceiling: f64,
+    floor: f64,
+}
+
+impl<'a> Room<'a> {
+    pub fn new(p: &'a RgbaImage, color: Color, text: Rect, others: &[Rect]) -> Room<'a> {
+        let center = (text.mid_x(), text.mid_y());
+        let (mut ceiling, mut floor) = (0f64, f64::INFINITY);
+        for o in others.iter().filter(|o| o.right() > text.x && o.x < text.right()) {
+            if o.mid_y() > text.mid_y() {
+                floor = floor.min((text.bottom() + o.y) / 2.0);
+            }
+            if o.mid_y() < text.mid_y() {
+                ceiling = ceiling.max((text.y + o.bottom()) / 2.0);
+            }
+        }
+        let mut room = Room {
+            p, color, text, others: others.to_vec(), is_box: false, center, width: 0.0, height: 0.0, ceiling, floor,
+        };
+        let (far_x, far_y) = (text.w * 1.5, text.h * 1.5);
+        let up = room.reach(center, 0, -1, far_y).min(center.1 - ceiling);
+        let down = room.reach(center, 0, 1, far_y).min(floor - center.1);
+        let (left, right) = (room.reach(center, -1, 0, far_x), room.reach(center, 1, 0, far_x));
+        (room.width, room.height) = (left + right, up + down);
+        // A box is as wide near its top and bottom as in the middle; a bubble is not.
+        if up < far_y && down < far_y && left < far_x && right < far_x {
+            let (w, h) = (room.width, room.height);
+            room.is_box = [center.1 - up + h * 0.08, center.1 + down - h * 0.08].iter().all(|&y| {
+                let at = (center.0, y);
+                (room.reach(at, -1, 0, w) - left).abs() < w * 0.04 && (room.reach(at, 1, 0, w) - right).abs() < w * 0.04
+            });
+        }
+        if room.is_box {
+            room.center = (center.0 + (right - left) / 2.0, center.1 + (down - up) / 2.0);
+        }
+        room
+    }
+
+    /// Steps until the color changes.
+    fn reach(&self, from: (f64, f64), dx: i32, dy: i32, most: f64) -> f64 {
+        let (mut x, mut y, mut steps) = (from.0 as i32, from.1 as i32, 0.0);
+        while steps < most
+            && (0..self.p.width() as i32).contains(&x)
+            && (0..self.p.height() as i32).contains(&y)
+            && page::close(page::color(self.p, x, y), self.color, 60)
+        {
+            x += dx;
+            y += dy;
+            steps += 1.0;
+        }
+        steps
+    }
+
+    /// Free width for a line between these rows, centered in the bubble.
+    fn free(&self, top: f64, bottom: f64) -> f64 {
+        if top < self.ceiling || bottom > self.floor {
+            return 0.0;
+        }
+        let mut half = self.width.max(self.text.w);
+        let mut y = top;
+        while y <= bottom {
+            let at = (self.center.0, y);
+            half = half.min(self.reach(at, -1, 0, half)).min(self.reach(at, 1, 0, half));
+            y += 2.0;
+        }
+        // Joined bubbles: stay on this side of the halfway line to the other text.
+        for o in self.others.iter().filter(|o| bottom > o.y - o.h * 0.3 && top < o.bottom() + o.h * 0.3) {
+            if o.x > self.text.right() {
+                half = half.min((self.text.right() + o.x) / 2.0 - self.center.0);
+            }
+            if o.right() < self.text.x {
+                half = half.min(self.center.0 - (self.text.x + o.right()) / 2.0);
+            }
+        }
+        2.0 * half.max(0.0)
+    }
+}
+
+/// The words of one text and their widths when capitals are one pixel tall.
+struct Words {
+    words: Vec<String>,
+    sums: Vec<f64>,
+    space: f64,
+}
+
+impl Words {
+    fn new(words: Vec<String>, width: impl Fn(&str) -> f64) -> Words {
+        let mut sums = vec![0.0];
+        for w in &words {
+            sums.push(sums.last().unwrap() + width(w));
+        }
+        Words { words, sums, space: width("a a") - width("aa") }
+    }
+    fn line(&self, from: usize, to: usize) -> f64 {
+        self.sums[to] - self.sums[from] + self.space * (to - from).saturating_sub(1) as f64
+    }
+}
+
+struct Placed {
+    text: String,
+    x: f64,
+    mid_y: f64,
+}
+
+/// Breaks the words so the text takes the shape of its space: an oval in a
+/// bubble (short, long, short), an even block in a box.
+fn layout(text: &Words, capitals: f64, room: &Room) -> Option<Vec<Placed>> {
+    let n = text.words.len();
+    let (step, margin) = (capitals * 1.75, capitals * if room.is_box { 0.7 } else { 0.9 });
+    let line = |a, b| text.line(a, b) * capitals;
+    let mut best: Option<(f64, Vec<usize>, f64)> = None;
+    for count in 1..=n.min(14) {
+        let tall = step * count as f64;
+        if tall + 2.0 * margin > room.height && count > 1 {
+            break;
+        }
+        let top = room.center.1 - tall / 2.0;
+        let limits: Vec<f64> = (0..count)
+            .map(|i| {
+                let y = top + step * i as f64;
+                room.free(y, y + step) - 2.0 * margin
+            })
+            .collect();
+        let shape: Vec<f64> = (0..count)
+            .map(|i| {
+                if room.is_box || count < 3 {
+                    return 1.0;
+                }
+                let y = (i as f64 + 0.5) / count as f64 * 2.0 - 1.0;
+                (1.0 - 0.85 * y * y).sqrt()
+            })
+            .collect();
+        let ideal = line(0, n) / shape.iter().sum::<f64>();
+        // cost[i][w]: best cost of putting the first w words on the first i lines.
+        let mut cost = vec![vec![f64::INFINITY; n + 1]; count + 1];
+        let mut from = vec![vec![0usize; n + 1]; count + 1];
+        cost[0][0] = 0.0;
+        for i in 1..=count {
+            for end in i..=n {
+                for start in i - 1..end {
+                    let width = line(start, end);
+                    if cost[i - 1][start].is_infinite() || width > limits[i - 1] {
+                        continue;
+                    }
+                    let mut off = width / ideal - shape[i - 1];
+                    if room.is_box && i == count && off < 0.0 {
+                        off *= 0.4; // a short last line is fine
+                    }
+                    // Avoid a stack of single words.
+                    let single = if end - start == 1 && n > 3 && i > 1 && i < count { 0.12 } else { 0.0 };
+                    let total = cost[i - 1][start] + off * off + single;
+                    if total < cost[i][end] {
+                        (cost[i][end], from[i][end]) = (total, start);
+                    }
+                }
+            }
+        }
+        if cost[count][n].is_infinite() {
+            continue;
+        }
+        // The whole text should be as wide or tall as the space it sits in.
+        let proportion = ((ideal / tall) / (room.width / room.height)).ln();
+        let total = cost[count][n] / count as f64 + 0.05 * proportion * proportion;
+        if best.as_ref().is_none_or(|b| total < b.0) {
+            let mut breaks = vec![n];
+            for i in (1..=count).rev() {
+                breaks.push(from[i][*breaks.last().unwrap()]);
+            }
+            breaks.reverse();
+            best = Some((total, breaks, top));
+        }
+    }
+    let (_, breaks, top) = best?;
+    Some(
+        breaks
+            .windows(2)
+            .enumerate()
+            .map(|(i, b)| Placed {
+                text: text.words[b[0]..b[1]].join(" "),
+                x: room.center.0 - line(b[0], b[1]) / 2.0,
+                mid_y: top + step * (i as f64 + 0.5),
+            })
+            .collect(),
+    )
+}
+
+struct Job {
+    text: Words,
+    face: Face,
+    mood: String,
+    ink: Color,
+    size: f64,
+    place: usize,
+    lines: Vec<Placed>,
+}
+
+/// What was drawn, and the texts that did not fit.
+#[derive(Default)]
+pub struct Report {
+    pub lines: Vec<String>,
+    pub no_room: Vec<String>,
+}
+
+pub fn write(source: &Path, blocks: &[Block], out: &Path, styles: &Styles) -> Result<Report> {
+    let mut p = page::open(source)?;
+    let h = p.height() as f64;
+    let plain: Vec<&Block> = blocks.iter().filter(|b| b.plain).collect();
+    let rects: Vec<Rect> = plain.iter().map(|b| b.rect(&p)).collect();
+    let colors: Vec<Color> = plain.iter().map(|b| page::blank(&mut p, b)).collect();
+    let rooms: Vec<Room> = (0..plain.len())
+        .map(|i| {
+            let others: Vec<Rect> = rects.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, r)| *r).collect();
+            Room::new(&p, colors[i], rects[i], &others)
+        })
+        .collect();
+    let mut heights: Vec<f64> = plain.iter().map(|b| b.line_height * h).collect();
+    heights.sort_by(f64::total_cmp);
+    let usual = heights.get(heights.len() / 2).copied().unwrap_or(0.0);
+
+    let (mut report, mut jobs) = (Report::default(), Vec::<Job>::new());
+    for (i, block) in plain.iter().enumerate() {
+        let text = block.new.as_deref().unwrap_or("").trim();
+        if text.is_empty() {
+            continue;
+        }
+        let mood = block.mood.clone().unwrap_or(if rooms[i].is_box { "narration" } else { "speech" }.into());
+        let style = styles.get(&mood).unwrap_or(&styles["speech"]);
+        let face = Face::choose(style, text)?;
+        let words = face.set(text).split_whitespace().map(String::from).collect();
+        let words = Words::new(words, |s| face.width(s));
+        // Lettering that was clearly larger than the rest stays larger.
+        let own = block.line_height * h;
+        let mut size = if own > usual * 1.35 { own } else { usual } * style.size;
+        let mut lines = layout(&words, size, &rooms[i]);
+        while lines.is_none() && size > 5.0 {
+            size -= 0.5;
+            lines = layout(&words, size, &rooms[i]);
+        }
+        let Some(lines) = lines else {
+            report.no_room.push(text.into());
+            continue;
+        };
+        let ink = if colors[i].iter().sum::<i32>() < 380 { [255; 3] } else { [0; 3] };
+        jobs.push(Job { text: words, face, mood, ink, size, place: i, lines });
+    }
+    // Lines of ordinary speech share one size, and so do the narration boxes.
+    for group in ["speech", "narration"] {
+        let mut fits: Vec<f64> = jobs.iter().filter(|j| j.mood == group).map(|j| j.size).collect();
+        fits.sort_by(f64::total_cmp);
+        let Some(&shared) = fits.get(fits.len().saturating_sub(1) / 2) else { continue };
+        for job in jobs.iter_mut().filter(|j| j.mood == group && j.size > shared) {
+            if let Some(lines) = layout(&job.text, shared, &rooms[job.place]) {
+                (job.lines, job.size) = (lines, shared);
+            }
+        }
+    }
+    let kinds: Vec<&str> = rooms.iter().map(|r| if r.is_box { "box" } else { "bubble" }).collect();
+    let (wide, tall) = p.dimensions();
+    let mut canvas = PixmapMut::from_bytes(&mut p, wide, tall).context("could not draw on the page")?;
+    for job in &jobs {
+        for line in &job.lines {
+            // Capitals sit in the middle of the row.
+            job.face.draw(&mut canvas, &line.text, line.x, line.mid_y + job.size / 2.0, job.size, job.ink);
+        }
+        let lines: Vec<&str> = job.lines.iter().map(|l| l.text.as_str()).collect();
+        report.lines.push(format!("{} {} {:.1} {}", kinds[job.place], job.mood, job.size, lines.join(" / ")));
+    }
+    let mut png = std::io::Cursor::new(vec![]);
+    p.write_to(&mut png, image::ImageFormat::Png)?;
+    crate::save(out, png.get_ref())?;
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::Rgba;
+
+    /// A white shape on gray, with the text area in its middle.
+    fn picture(inside: impl Fn(f64, f64) -> bool) -> RgbaImage {
+        RgbaImage::from_fn(400, 300, |x, y| {
+            let white = inside((x as f64 - 200.0) / 150.0, (y as f64 - 150.0) / 120.0);
+            Rgba(if white { [255, 255, 255, 255] } else { [90, 90, 90, 255] })
+        })
+    }
+    const TEXT: Rect = Rect { x: 120.0, y: 100.0, w: 160.0, h: 100.0 };
+
+    fn lines(room: &Room) -> Vec<usize> {
+        let words = "a bb ccc dd eee ff ggg hh iii jj kkk ll mmm nn".split(' ').map(String::from).collect();
+        let words = Words::new(words, |s| s.len() as f64);
+        layout(&words, 12.0, room).unwrap().iter().map(|l| l.text.len()).collect()
+    }
+
+    #[test]
+    fn text_is_an_oval_in_a_bubble() {
+        let p = picture(|x, y| x * x + y * y < 1.0);
+        let room = Room::new(&p, [255; 3], TEXT, &[]);
+        assert!(!room.is_box);
+        let widths = lines(&room);
+        let longest = *widths.iter().max().unwrap();
+        assert!(widths.len() >= 3 && widths[0] < longest && *widths.last().unwrap() < longest, "{widths:?}");
+    }
+
+    #[test]
+    fn text_is_a_block_in_a_box() {
+        let p = picture(|x, y| x.abs() < 1.0 && y.abs() < 1.0);
+        let room = Room::new(&p, [255; 3], TEXT, &[]);
+        assert!(room.is_box);
+        let widths = lines(&room);
+        let body = &widths[..widths.len() - 1];
+        assert!(body.iter().max().unwrap() - body.iter().min().unwrap() <= 3, "{widths:?}");
+    }
+
+    #[test]
+    fn font_names_match_on_every_system() {
+        assert_eq!(plain("000 Entrails BB [TeddyBear]"), plain("000-Entrails-BB-TeddyBear"));
+    }
+
+    #[test]
+    fn joined_bubbles_keep_apart() {
+        let p = picture(|_, _| true);
+        let below = Rect { x: 150.0, y: 210.0, w: 160.0, h: 60.0 };
+        let room = Room::new(&p, [255; 3], TEXT, &[below]);
+        assert_eq!(room.free(190.0, 206.0), 0.0);
+        assert!(room.free(150.0, 170.0) > 100.0);
+    }
+}

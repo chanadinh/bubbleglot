@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Manga Translator</title>
+<link rel="stylesheet" href="style.css">
+<body>
+<header>
+  <button id="choose">Choose Folder…</button>
+  <strong id="name"></strong>
+  <span class="gap"></span>
+  <button id="large" aria-pressed="false">Large Page</button>
+  <button id="again">Translate Page Again</button>
+  <button id="reveal">Show File</button>
+  <button id="open-options">Options</button>
+  <button id="go" class="main">Translate</button>
+</header>
+<main>
+  <nav id="pages" aria-label="Pages"></nav>
+  <section id="empty">
+    <h1>Drop a folder of pages here</h1>
+    <p>English pages as PNG, JPG or WebP. Your originals are never changed.</p>
+    <button class="main" id="choose-first">Choose Folder…</button>
+  </section>
+  <section id="view" hidden>
+    <figure id="original"><figcaption>Original</figcaption><div class="fit"><div class="page"><img alt="Original page"></div></div></figure>
+    <figure id="result"><figcaption>Vietnamese</figcaption><div class="fit"><div class="page"><img alt="Vietnamese page"></div><p class="none">Not translated yet</p></div></figure>
+  </section>
+  <aside id="side" hidden>
+    <p id="hint">Click a bubble to change its words or font.</p>
+    <form id="editor" hidden>
+      <h2>English</h2>
+      <p id="english"></p>
+      <label for="text">Vietnamese</label>
+      <textarea id="text" rows="6" spellcheck="false"></textarea>
+      <label for="mood">Mood (decides the font)</label>
+      <select id="mood"></select>
+      <button class="main" id="apply">Apply</button>
+    </form>
+  </aside>
+</main>
+<footer><progress id="bar" hidden></progress><span id="status" role="status"></span></footer>
+
+<dialog id="options">
+  <form method="dialog">
+    <h2>Options</h2>
+    <label for="direction">Reading direction</label>
+    <select id="direction"><option value="rtl">Right to left (manga)</option><option value="ltr">Left to right (comics)</option></select>
+    <label for="notes">Who is talking, and how they should sound</label>
+    <textarea id="notes" rows="4" placeholder="For example: two classmates, tớ/cậu. The teacher says thầy/em."></textarea>
+    <label for="model">Model</label>
+    <select id="model"></select>
+    <label for="address">Ollama address</label>
+    <input id="address" spellcheck="false">
+    <p class="small" id="ollama"></p>
+    <h3>Learned lines: <span id="count">0</span></h3>
+    <p class="small">Lines you correct are remembered and guide later pages. You can also teach the app from the open pages in Vietnamese, or from a text file with lines like: Are you okay? = Có sao không?</p>
+    <p class="row"><button type="button" id="learn-pages">Learn from Pages…</button><button type="button" id="learn-text">Learn from Text File…</button><button type="button" id="forget">Forget All…</button></p>
+    <p class="row end"><button class="main" id="close-options">Done</button></p>
+  </form>
+</dialog>
+<dialog id="ask">
+  <form method="dialog">
+    <h2 id="ask-title"></h2>
+    <p id="ask-text"></p>
+    <p class="row end"><button value="no" id="ask-no">Cancel</button><button value="yes" class="main" id="ask-yes"></button></p>
+  </form>
+</dialog>
+<script src="app.js"></script>
+</body>
+</html>

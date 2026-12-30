@@ -1,0 +1,59 @@
+:root {
+  color-scheme: light dark;
+  --back: light-dark(#fff, #1e1f22);
+  --panel: light-dark(#f1f1f3, #2a2b2f);
+  --line: light-dark(#d9d9de, #3c3d43);
+  --text: light-dark(#1d1d1f, #ececf0);
+  --soft: light-dark(#63636b, #a5a5ae);
+  --accent: light-dark(#0a62d0, #2f7fe8);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; background: var(--back); color: var(--text); font: 13px/1.45 system-ui, "Segoe UI", sans-serif; user-select: none; }
+header, footer { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
+footer { border: 0; border-top: 1px solid var(--line); min-height: 34px; padding-block: 6px; color: var(--soft); }
+#name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gap { flex: 1; }
+button, select, input, textarea { font: inherit; color: inherit; border: 1px solid var(--line); border-radius: 6px; background: var(--back); padding: 5px 10px; }
+button { white-space: nowrap; }
+button:hover:enabled { border-color: var(--accent); }
+button:disabled { opacity: .45; }
+button.main, button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: #fff; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+main { flex: 1; display: flex; min-height: 0; }
+nav { width: 190px; overflow-y: auto; padding: 8px; background: var(--panel); border-right: 1px solid var(--line); }
+nav button { display: flex; gap: 8px; width: 100%; border-color: transparent; background: none; text-align: left; }
+nav button span:last-child { overflow: hidden; text-overflow: ellipsis; }
+nav button[aria-current=true] { background: light-dark(#dcdce2, #3b3c43); font-weight: 600; }
+nav .mark { color: var(--accent); width: 1em; flex: none; }
+#empty { flex: 1; display: grid; place-content: center; justify-items: center; gap: 4px; }
+#empty h1 { font-size: 20px; margin: 0; }
+#empty p { color: var(--soft); }
+#view { flex: 1; display: flex; gap: 14px; padding: 10px 14px; min-width: 0; }
+figure { flex: 1; min-width: 0; margin: 0; display: flex; flex-direction: column; }
+figcaption { text-align: center; color: var(--soft); font-weight: 600; padding-bottom: 6px; }
+.fit { flex: 1; min-height: 0; display: grid; place-content: center; container-type: size; }
+.page { position: relative; box-shadow: 0 1px 6px #0005; line-height: 0; }
+.page img { display: block; max-width: 100cqw; max-height: 100cqh; }
+.none { color: var(--soft); font-size: 15px; font-weight: 600; }
+#view.large #original { display: none; }
+#view.large .fit { overflow-y: auto; place-content: start stretch; container-type: normal; }
+#view.large .page img { width: 100%; max-width: none; max-height: none; }
+.mark-box { position: absolute; padding: 0; border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); background: transparent; }
+.mark-box:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.mark-box.on { border-color: transparent; outline: 2px solid var(--accent); outline-offset: 3px; background: color-mix(in srgb, var(--accent) 10%, transparent); }
+aside { width: 280px; padding: 14px; background: var(--panel); border-left: 1px solid var(--line); overflow-y: auto; }
+#hint { color: var(--soft); text-align: center; margin-top: 40%; }
+form { display: flex; flex-direction: column; gap: 6px; }
+h2 { font-size: 15px; margin: 0; }
+aside h2, label, h3 { font-size: 12px; font-weight: 600; color: var(--soft); margin: 8px 0 0; }
+#english, textarea, input { user-select: text; }
+#english { margin: 0; }
+textarea { resize: vertical; font-size: 14px; }
+#editor .main { margin-top: 8px; }
+dialog { width: min(480px, 92vw); border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text); padding: 18px; }
+dialog::backdrop { background: #0006; }
+.small { color: var(--soft); font-size: 12px; margin: 0; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 0; }
+.end { justify-content: flex-end; }

@@ -1,0 +1,276 @@
+//! The window. The work itself is in the library, so the Mac and PC versions match.
+#![windows_subsystem = "windows"]
+use manga::{
+    folder::{self, Page},
+    learn::Memory,
+    letter,
+    model::{self, Settings},
+    page::{Block, Draft},
+};
+use serde::Serialize;
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+use tauri::{AppHandle, DragDropEvent, Emitter, Manager, State, WindowEvent, http};
+use tauri_plugin_dialog::{DialogExt, FilePath};
+
+#[derive(Default)]
+struct Open {
+    folder: Option<PathBuf>,
+    pages: Vec<Page>,
+}
+
+#[derive(Default)]
+struct App {
+    open: Mutex<Open>,
+    /// One job at a time: translating, redrawing or learning.
+    busy: AtomicBool,
+    stop: AtomicBool,
+}
+
+/// Marks the app as busy until it is dropped.
+struct Work(Arc<App>);
+
+impl Work {
+    fn start(app: &Arc<App>) -> Result<Work, String> {
+        if app.busy.swap(true, Ordering::SeqCst) {
+            return Err("Please wait until the current job is finished.".into());
+        }
+        app.stop.store(false, Ordering::SeqCst);
+        Ok(Work(app.clone()))
+    }
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        self.0.busy.store(false, Ordering::SeqCst);
+    }
+}
+
+type Shared<'a> = State<'a, Arc<App>>;
+type Answer<T> = Result<T, String>;
+
+fn said(error: anyhow::Error) -> String {
+    format!("{error:#}")
+}
+
+#[derive(Serialize)]
+struct PageInfo {
+    name: String,
+    done: bool,
+}
+
+#[derive(Serialize)]
+struct FolderInfo {
+    name: String,
+    pages: Vec<PageInfo>,
+}
+
+impl App {
+    fn page(&self, index: usize) -> Answer<Page> {
+        self.open.lock().unwrap().pages.get(index).cloned().ok_or("That page is no longer open.".into())
+    }
+}
+
+#[tauri::command(async)]
+fn open_folder(path: PathBuf, app: Shared) -> Answer<FolderInfo> {
+    let _work = Work::start(&app)?;
+    let folder = if path.is_dir() { path } else { path.parent().unwrap_or(Path::new("")).to_path_buf() };
+    let pages = folder::open(&folder).map_err(said)?;
+    let info = FolderInfo {
+        name: folder.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+        pages: pages.iter().map(|p| PageInfo { name: p.name(), done: p.done() }).collect(),
+    };
+    *app.open.lock().unwrap() = Open { folder: Some(folder), pages };
+    Ok(info)
+}
+
+fn picked(path: Option<FilePath>) -> Option<PathBuf> {
+    path.and_then(|p| p.into_path().ok())
+}
+
+#[tauri::command(async)]
+fn pick_folder(title: String, handle: AppHandle) -> Option<PathBuf> {
+    picked(handle.dialog().file().set_title(title).blocking_pick_folder())
+}
+
+#[tauri::command(async)]
+fn pick_text(handle: AppHandle) -> Option<PathBuf> {
+    picked(handle.dialog().file().add_filter("Text", &["txt"]).blocking_pick_file())
+}
+
+/// The bubbles of a translated page; none if it is not translated yet.
+#[tauri::command(async)]
+fn bubbles(index: usize, app: Shared) -> Answer<Vec<Block>> {
+    let page = app.page(index)?;
+    if page.done() && page.notes().exists() { page.blocks().map_err(said) } else { Ok(vec![]) }
+}
+
+#[derive(Clone, Serialize)]
+struct Progress {
+    index: usize,
+    line: usize,
+    lines: usize,
+}
+
+#[derive(Clone, Serialize)]
+struct Done {
+    index: usize,
+    remarks: Vec<String>,
+    error: Option<String>,
+}
+
+/// Translates one page again, or every page that is not done yet.
+#[tauri::command(async)]
+fn translate(only: Option<usize>, app: Shared, handle: AppHandle) -> Answer<()> {
+    let work = Work::start(&app)?;
+    let (settings, styles, memory) = (Settings::load(), letter::styles().map_err(said)?, Memory::default());
+    // Ask first, so a missing model is one clear message and not one per page.
+    let models = model::models(&settings).map_err(said)?;
+    if !models.contains(&settings.model) && !models.contains(&settings.model.trim_end_matches(":latest").to_string()) {
+        return Err(format!("Ollama has no model called “{}”. Choose another one in Options.", settings.model));
+    }
+    let pages = app.open.lock().unwrap().pages.clone();
+    for (index, page) in pages.iter().enumerate() {
+        if only.map_or(page.done(), |o| o != index) {
+            continue;
+        }
+        let tell = |line, lines| drop(handle.emit("progress", Progress { index, line, lines }));
+        tell(0, 0);
+        let result = folder::translate(page, &settings, &styles, &memory, &work.0.stop, tell);
+        if work.0.stop.load(Ordering::SeqCst) {
+            break;
+        }
+        let (remarks, error) = match result {
+            Ok(remarks) => (remarks, None),
+            Err(e) => (vec![], Some(said(e))),
+        };
+        let _ = handle.emit("page-done", Done { index, remarks, error });
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn stop(app: Shared) {
+    app.stop.store(true, Ordering::SeqCst);
+}
+
+/// Saves one bubble, draws the page again and learns from the change.
+/// Returns the texts that did not fit.
+#[tauri::command(async)]
+fn apply(index: usize, bubble: usize, text: String, mood: String, app: Shared) -> Answer<Vec<String>> {
+    let _work = Work::start(&app)?;
+    let page = app.page(index)?;
+    let mut blocks = page.blocks().map_err(said)?;
+    let block = blocks.get_mut(bubble).ok_or("That bubble is no longer there.")?;
+    // Pages from before learning was added have no draft yet.
+    block.draft.get_or_insert_with(|| Draft {
+        new: block.new.clone().unwrap_or_default(),
+        mood: block.mood.clone().unwrap_or("speech".into()),
+    });
+    (block.new, block.mood) = (Some(text), Some(mood));
+    folder::redraw(&page, &blocks, &letter::styles().map_err(said)?, &Memory::default()).map_err(said)
+}
+
+/// Learns from a text file, or from the open pages in Vietnamese.
+#[tauri::command(async)]
+fn learn(path: PathBuf, app: Shared) -> Answer<usize> {
+    let _work = Work::start(&app)?;
+    if path.is_file() {
+        return Memory::default().from_text(&path).map_err(said);
+    }
+    let folder = app.open.lock().unwrap().folder.clone().ok_or("Open the English pages first.")?;
+    Memory::default().from_pages(&folder, &path).map_err(said)
+}
+
+#[tauri::command(async)]
+fn learned() -> Answer<usize> {
+    Memory::default().load().map(|e| e.len()).map_err(said)
+}
+
+#[tauri::command(async)]
+fn forget(app: Shared) -> Answer<()> {
+    let _work = Work::start(&app)?;
+    trash::delete(Memory::default().0).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+fn settings() -> Settings {
+    Settings::load()
+}
+
+#[tauri::command(async)]
+fn save_settings(settings: Settings) -> Answer<()> {
+    settings.save().map_err(said)
+}
+
+#[tauri::command(async)]
+fn models(settings: Settings) -> Answer<Vec<String>> {
+    model::models(&settings).map_err(said)
+}
+
+/// Shows a finished page in Finder or File Explorer.
+#[tauri::command(async)]
+fn reveal(index: usize, app: Shared) -> Answer<()> {
+    let file = app.page(index)?.result;
+    #[cfg(windows)]
+    let shown = {
+        use std::os::windows::process::CommandExt;
+        // Explorer has its own quoting rules.
+        std::process::Command::new("explorer").raw_arg(format!("/select,\"{}\"", file.display())).spawn()
+    };
+    #[cfg(not(windows))]
+    let shown = std::process::Command::new("open").arg("-R").arg(file).spawn();
+    shown.map(drop).map_err(|e| e.to_string())
+}
+
+/// Serves the pictures of the open folder: /original/0 and /result/0.
+fn picture(app: &App, path: &str) -> Option<(Vec<u8>, &'static str)> {
+    // The address may arrive percent-encoded as one piece.
+    let path = path.replace("%2F", "/");
+    let mut parts = path.trim_start_matches('/').split('/');
+    let (kind, index) = (parts.next()?, parts.next()?.parse().ok()?);
+    let page = app.page(index).ok()?;
+    let file = if kind == "result" { page.result } else { page.source };
+    let mime = match file.extension()?.to_string_lossy().to_lowercase().as_str() {
+        "png" => "image/png",
+        "webp" => "image/webp",
+        _ => "image/jpeg",
+    };
+    Some((std::fs::read(file).ok()?, mime))
+}
+
+fn main() {
+    let app = Arc::new(App::default());
+    let pictures = app.clone();
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(app)
+        .register_uri_scheme_protocol("page", move |_, request| {
+            let answer = http::Response::builder().header("Cache-Control", "no-store");
+            match picture(&pictures, request.uri().path()) {
+                Some((bytes, mime)) => answer.header("Content-Type", mime).body(bytes),
+                None => answer.status(404).body(vec![]),
+            }
+            .unwrap()
+        })
+        .on_window_event(|window, event| match event {
+            WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => {
+                let _ = window.emit("dropped", paths.first());
+            }
+            WindowEvent::CloseRequested { .. } => {
+                window.state::<Arc<App>>().stop.store(true, Ordering::SeqCst);
+            }
+            _ => {}
+        })
+        .invoke_handler(tauri::generate_handler![
+            open_folder, pick_folder, pick_text, bubbles, translate, stop, apply, learn, learned, forget, settings,
+            save_settings, models, reveal
+        ])
+        .run(tauri::generate_context!())
+        .expect("could not open the window");
+}

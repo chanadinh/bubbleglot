@@ -1,0 +1,11 @@
+{
+  "speech":    {"font": "000SpinerRackBB-Normal",     "squeeze": 1.0,  "weight": 0, "size": 0.68},
+  "narration": {"font": "000SpellcasterTeddyBear",    "squeeze": 0.78, "weight": 3, "size": 0.85},
+  "thought":   {"font": "000WildWords2TB-Italic",     "squeeze": 1.0,  "weight": 0, "size": 0.68},
+  "shout":     {"font": "000CCBattleCryTB-Regular",   "squeeze": 1.0,  "weight": 0, "size": 0.9},
+  "angry":     {"font": "000ZoinksiCiel-Regular",     "squeeze": 1.0,  "weight": 0, "size": 0.9},
+  "whisper":   {"font": "000-CCMonologous-TeddyBear",  "squeeze": 1.0,  "weight": 0, "size": 0.55},
+  "nervous":   {"font": "MTOWahroonga",               "squeeze": 1.0,  "weight": 0, "size": 0.68},
+  "happy":     {"font": "000MilkMustacheBB-Bold",     "squeeze": 1.0,  "weight": 0, "size": 0.72},
+  "scary":     {"font": "000-Entrails-BB-TeddyBear",  "squeeze": 1.0,  "weight": 0, "size": 0.9}
+}
