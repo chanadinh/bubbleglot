@@ -6,14 +6,15 @@ const moods = ["speech", "narration", "thought", "shout", "angry", "whisper", "n
 let pages = [], current = -1, bubbles = [], chosen = -1;
 let busy = "", settings = {}, version = 0, failures = [];
 
+const canStop = () => busy === "translate" || busy === "flux";
 function status(text) { $("status").textContent = text; }
 
 function show() {
   const page = pages[current];
   $("empty").hidden = pages.length > 0;
   $("view").hidden = $("side").hidden = !page;
-  $("go").textContent = busy === "translate" ? "Stop" : "Translate";
-  $("go").disabled = busy ? busy !== "translate" : !pages.length || pages.every((p) => p.done);
+  $("go").textContent = canStop() ? "Stop" : "Translate";
+  $("go").disabled = busy ? !canStop() : !pages.some((p) => !p.done || (settings.flux && p.art));
   $("again").disabled = !!busy || !page?.done;
   $("reveal").disabled = !page?.done;
   for (const id of ["choose", "choose-first", "learn-text"]) $(id).disabled = !!busy;
@@ -63,7 +64,7 @@ async function select(index, keep = -1) {
     const sheet = $(side).querySelector(".page");
     sheet.querySelectorAll(".mark-box").forEach((m) => m.remove());
     bubbles.forEach((block, i) => {
-      if (!block.plain) return;
+      if (!block.plain && !block.new && !/\p{L}{2}/u.test(block.text)) return;
       const mark = document.createElement("button");
       const [x, y, w, h] = block.box;
       mark.className = "mark-box";
@@ -144,7 +145,7 @@ async function translate(only = null) {
 }
 
 $("go").onclick = () => {
-  if (busy !== "translate") return translate();
+  if (!canStop()) return translate();
   stopped = true;
   status("Stopping…");
   invoke("stop");
@@ -192,19 +193,41 @@ function keepSettings() {
   settings = {
     ...settings, model: $("model").value || settings.model, notes: $("notes").value,
     address: $("address").value.trim() || "http://127.0.0.1:11434", leftToRight: $("direction").value === "ltr",
+    outside: $("outside").checked, flux: $("flux").checked,
   };
   return invoke("save_settings", { settings }).catch((e) => tell("Could not save the options", e));
 }
 $("open-options").onclick = () => {
   $("notes").value = settings.notes;
   $("address").value = settings.address;
+  $("outside").checked = settings.outside;
+  $("flux").checked = settings.flux;
   $("direction").value = settings.leftToRight ? "ltr" : "rtl";
   count();
   findModels();
   $("options").showModal();
 };
 $("address").onchange = async () => { await keepSettings(); findModels(); };
-$("options").addEventListener("close", keepSettings);
+$("options").addEventListener("close", async () => { await keepSettings(); show(); });
+
+$("flux").onchange = async () => {
+  const size = $("flux").checked && (await invoke("flux_missing"));
+  if (!size) return;
+  if (busy || !(await ask("Download FLUX?", `It is ${size.toFixed(1)} GB, needed once. You can stop and go on later.`, "Download"))) {
+    $("flux").checked = false;
+    return;
+  }
+  $("options").close();
+  stopped = false;
+  await job("flux", "Downloading FLUX…", () => invoke("get_flux"));
+  const missing = await invoke("flux_missing");
+  if (missing) {
+    settings.flux = $("flux").checked = false;
+    await keepSettings();
+  }
+  status(missing ? "FLUX is not downloaded. Turn it on in Options to go on." : "FLUX is ready");
+  show();
+};
 
 async function learn(path) {
   if (!path) return;
@@ -221,13 +244,17 @@ $("forget").onclick = async () => {
   count();
 };
 
-listen("progress", ({ payload: { index, line, lines } }) => {
+listen("progress", ({ payload: { index, line, lines, painting } }) => {
   if (stopped) return;
+  if (painting) return status(`Redrawing the art on ${pages[index].name}…`);
   status(`Translating ${pages[index].name}` + (lines ? `: line ${Math.min(line + 1, lines)} of ${lines}` : "…"));
 });
-listen("page-done", ({ payload: { index, error } }) => {
+listen("download", ({ payload }) => {
+  if (!stopped) status(`Downloading FLUX: ${payload.toFixed(1)} GB`);
+});
+listen("page-done", ({ payload: { index, error, art } }) => {
   if (error) failures.push(`${pages[index].name}: ${error}`);
-  else pages[index].done = true;
+  else [pages[index].done, pages[index].art] = [true, art];
   if (index === current) select(index);
   else show();
 });

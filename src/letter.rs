@@ -1,5 +1,8 @@
 //! Draws the Vietnamese text in the shape of its bubble or box.
-use crate::page::{self, Block, Color, Rect};
+use crate::{
+    flux,
+    page::{self, Block, Color, Rect},
+};
 use anyhow::{Context, Result, bail};
 use image::RgbaImage;
 use rustybuzz::{UnicodeBuffer, ttf_parser};
@@ -9,7 +12,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, LazyLock, Mutex},
 };
-use tiny_skia::{FillRule, Paint, PathBuilder, PixmapMut, Stroke, Transform};
+use tiny_skia::{FillRule, LineJoin, Paint, PathBuilder, PixmapMut, Stroke, Transform};
 use unicode_normalization::UnicodeNormalization;
 
 /// How one mood looks; see fonts.json.
@@ -130,7 +133,8 @@ impl Face {
         units as f64 * self.squeeze / self.capital
     }
 
-    fn draw(&self, canvas: &mut PixmapMut, text: &str, x: f64, base: f64, capitals: f64, ink: Color) {
+    /// Draws one line, or with `edge` only the outline that goes behind it.
+    fn draw(&self, canvas: &mut PixmapMut, text: &str, x: f64, base: f64, capitals: f64, ink: Color, edge: bool) {
         let (Some(glyphs), Ok(font)) = (self.shape(text), ttf_parser::Face::parse(&self.data, self.index)) else {
             return;
         };
@@ -147,9 +151,10 @@ impl Face {
         let mut paint = Paint { anti_alias: true, ..Paint::default() };
         paint.set_color_rgba8(ink[0] as u8, ink[1] as u8, ink[2] as u8, 255);
         canvas.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
-        if self.weight > 0.0 {
-            let width = self.weight / 100.0 * scale * font.units_per_em() as f64;
-            let stroke = Stroke { width: width as f32, ..Stroke::default() };
+        let weight = self.weight / 100.0 * scale * font.units_per_em() as f64;
+        let width = weight + if edge { (capitals * 0.25).max(2.0) } else { 0.0 };
+        if width > 0.0 {
+            let stroke = Stroke { width: width as f32, line_join: LineJoin::Round, ..Stroke::default() };
             canvas.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
         }
     }
@@ -198,6 +203,8 @@ pub struct Room<'a> {
     text: Rect,
     others: Vec<Rect>,
     pub is_box: bool,
+    /// On artwork: there is no bubble, so the text keeps to its old place.
+    art: bool,
     center: (f64, f64),
     width: f64,
     height: f64,
@@ -219,7 +226,7 @@ impl<'a> Room<'a> {
             }
         }
         let mut room = Room {
-            p, color, text, others: others.to_vec(), is_box: false, center, width: 0.0, height: 0.0, ceiling, floor,
+            p, color, text, others: others.to_vec(), is_box: false, art: false, center, width: 0.0, height: 0.0, ceiling, floor,
         };
         let (far_x, far_y) = (text.w * 1.5, text.h * 1.5);
         let up = room.reach(center, 0, -1, far_y).min(center.1 - ceiling);
@@ -238,6 +245,29 @@ impl<'a> Room<'a> {
             room.center = (center.0 + (right - left) / 2.0, center.1 + (down - up) / 2.0);
         }
         room
+    }
+
+    /// The place of a text on artwork, a little larger than before if there is space.
+    pub fn on_art(p: &'a RgbaImage, text: Rect, others: &[Rect]) -> Room<'a> {
+        let center = (text.mid_x(), text.mid_y());
+        let (mut wide, mut high) = (text.w * 0.7, text.h * 0.7); // half of its size
+        for o in others {
+            let across = text.right().min(o.right()) - text.x.max(o.x);
+            let down = text.bottom().min(o.bottom()) - text.y.max(o.y);
+            // Other texts are beside this one, or above or below it. Growing stops halfway to them.
+            let (gap_x, gap_y) = (-across / 2.0, -down / 2.0);
+            if gap_x >= gap_y && down > -text.h * 0.4 {
+                wide = wide.min(text.w / 2.0 + gap_x);
+            } else if gap_y > gap_x && across > -text.w * 0.4 {
+                high = high.min(text.h / 2.0 + gap_y);
+            }
+        }
+        let wide = wide.max(text.w * 0.4).min(center.0).min(p.width() as f64 - center.0);
+        let high = high.max(text.h * 0.4).min(center.1).min(p.height() as f64 - center.1);
+        Room {
+            p, color: [0; 3], text, others: vec![], is_box: false, art: true, center,
+            width: 2.0 * wide, height: 2.0 * high, ceiling: 0.0, floor: f64::INFINITY,
+        }
     }
 
     /// Steps until the color changes.
@@ -259,6 +289,9 @@ impl<'a> Room<'a> {
     fn free(&self, top: f64, bottom: f64) -> f64 {
         if top < self.ceiling || bottom > self.floor {
             return 0.0;
+        }
+        if self.art {
+            return self.width;
         }
         let mut half = self.width.max(self.text.w);
         let mut y = top;
@@ -310,7 +343,7 @@ struct Placed {
 /// bubble (short, long, short), an even block in a box.
 fn layout(text: &Words, capitals: f64, room: &Room) -> Option<Vec<Placed>> {
     let n = text.words.len();
-    let (step, margin) = (capitals * 1.75, capitals * if room.is_box { 0.7 } else { 0.9 });
+    let (step, margin) = (capitals * 1.75, capitals * if room.art { 0.1 } else if room.is_box { 0.7 } else { 0.9 });
     let line = |a, b| text.line(a, b) * capitals;
     let mut best: Option<(f64, Vec<usize>, f64)> = None;
     for count in 1..=n.min(14) {
@@ -327,7 +360,7 @@ fn layout(text: &Words, capitals: f64, room: &Room) -> Option<Vec<Placed>> {
             .collect();
         let shape: Vec<f64> = (0..count)
             .map(|i| {
-                if room.is_box || count < 3 {
+                if room.is_box || room.art || count < 3 {
                     return 1.0;
                 }
                 let y = (i as f64 + 0.5) / count as f64 * 2.0 - 1.0;
@@ -394,6 +427,8 @@ struct Job {
     mood: String,
     ink: Color,
     size: f64,
+    /// The text had to shrink to fit.
+    small: bool,
     place: usize,
     lines: Vec<Placed>,
 }
@@ -405,24 +440,34 @@ pub struct Report {
     pub no_room: Vec<String>,
 }
 
-pub fn write(source: &Path, blocks: &[Block], out: &Path, styles: &Styles) -> Result<Report> {
+/// Draws a page. With a `painter`, FLUX redraws the art behind removed text; its work is
+/// kept, so that drawing the page again later is quick.
+pub fn write(
+    source: &Path, blocks: &[Block], out: &Path, styles: &Styles, painter: Option<&mut flux::Painter>,
+) -> Result<Report> {
     let mut p = page::open(source)?;
     let h = p.height() as f64;
-    let plain: Vec<&Block> = blocks.iter().filter(|b| b.plain).collect();
-    let rects: Vec<Rect> = plain.iter().map(|b| b.rect(&p)).collect();
-    let colors: Vec<Color> = plain.iter().map(|b| page::blank(&mut p, b)).collect();
-    let rooms: Vec<Room> = (0..plain.len())
+    // Text on artwork stays as it was unless there is something to put in its place.
+    let shown: Vec<&Block> =
+        blocks.iter().filter(|b| b.plain || b.new.as_deref().is_some_and(|n| !n.trim().is_empty())).collect();
+    let rects: Vec<Rect> = shown.iter().map(|b| b.rect(&p)).collect();
+    let colors: Vec<Color> = shown.iter().map(|b| if b.plain { page::blank(&mut p, b) } else { [0; 3] }).collect();
+    let rooms: Vec<Room> = (0..shown.len())
         .map(|i| {
             let others: Vec<Rect> = rects.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, r)| *r).collect();
-            Room::new(&p, colors[i], rects[i], &others)
+            if shown[i].plain {
+                Room::new(&p, colors[i], rects[i], &others)
+            } else {
+                Room::on_art(&p, rects[i], &others)
+            }
         })
         .collect();
-    let mut heights: Vec<f64> = plain.iter().map(|b| b.line_height * h).collect();
+    let mut heights: Vec<f64> = shown.iter().filter(|b| b.plain).map(|b| b.line_height * h).collect();
     heights.sort_by(f64::total_cmp);
     let usual = heights.get(heights.len() / 2).copied().unwrap_or(0.0);
 
     let (mut report, mut jobs) = (Report::default(), Vec::<Job>::new());
-    for (i, block) in plain.iter().enumerate() {
+    for (i, block) in shown.iter().enumerate() {
         let text = block.new.as_deref().unwrap_or("").trim();
         if text.is_empty() {
             continue;
@@ -434,7 +479,8 @@ pub fn write(source: &Path, blocks: &[Block], out: &Path, styles: &Styles) -> Re
         let words = Words::new(words, |s| face.width(s));
         // Lettering that was clearly larger than the rest stays larger.
         let own = block.line_height * h;
-        let mut size = if own > usual * 1.35 { own } else { usual } * style.size;
+        let mut size = if rooms[i].art || own > usual * 1.35 { own } else { usual } * style.size;
+        let wanted = size;
         let mut lines = layout(&words, size, &rooms[i]);
         while lines.is_none() && size > 5.0 {
             size -= 0.5;
@@ -445,27 +491,51 @@ pub fn write(source: &Path, blocks: &[Block], out: &Path, styles: &Styles) -> Re
             continue;
         };
         let ink = if colors[i].iter().sum::<i32>() < 380 { [255; 3] } else { [0; 3] };
-        jobs.push(Job { text: words, face, mood, ink, size, place: i, lines });
+        jobs.push(Job { text: words, face, mood, ink, size, small: size < wanted, place: i, lines });
     }
     // Lines of ordinary speech share one size, and so do the narration boxes.
-    for group in ["speech", "narration"] {
-        let mut fits: Vec<f64> = jobs.iter().filter(|j| j.mood == group).map(|j| j.size).collect();
+    let same = |j: &Job, group: (&str, bool)| j.mood == group.0 && rooms[j.place].art == group.1;
+    for group in [("speech", false), ("narration", false), ("speech", true), ("narration", true)] {
+        let mut fits: Vec<f64> = jobs.iter().filter(|j| same(j, group)).map(|j| j.size).collect();
         fits.sort_by(f64::total_cmp);
         let Some(&shared) = fits.get(fits.len().saturating_sub(1) / 2) else { continue };
-        for job in jobs.iter_mut().filter(|j| j.mood == group && j.size > shared) {
+        for job in jobs.iter_mut().filter(|j| same(j, group) && j.size > shared) {
             if let Some(lines) = layout(&job.text, shared, &rooms[job.place]) {
                 (job.lines, job.size) = (lines, shared);
             }
         }
     }
-    let kinds: Vec<&str> = rooms.iter().map(|r| if r.is_box { "box" } else { "bubble" }).collect();
+    let kinds: Vec<&str> = rooms.iter().map(|r| if r.art { "art" } else if r.is_box { "box" } else { "bubble" }).collect();
+    let on_art: Vec<&Block> = jobs.iter().map(|j| shown[j.place]).filter(|b| !b.plain).collect();
+    let bubbles: Vec<(Rect, Color)> = (0..shown.len()).filter(|&i| shown[i].plain).map(|i| (rects[i], colors[i])).collect();
+    if !on_art.is_empty() {
+        let done = page::erase(&mut p, &on_art, &bubbles);
+        jobs.iter_mut().filter(|j| !shown[j.place].plain).zip(done.inks).for_each(|(job, ink)| job.ink = ink);
+        let layer = match painter {
+            Some(painter) => Some(flux::redraw(&p, &done.hole, &done.known, painter)?),
+            None => flux::kept(out),
+        };
+        if let Some(layer) = &layer {
+            flux::lay_over(&mut p, layer, &done.hole, &done.known);
+            flux::keep(out, layer)?;
+        }
+    }
     let (wide, tall) = p.dimensions();
     let mut canvas = PixmapMut::from_bytes(&mut p, wide, tall).context("could not draw on the page")?;
     for job in &jobs {
-        for line in &job.lines {
-            // Capitals sit in the middle of the row.
-            job.face.draw(&mut canvas, &line.text, line.x, line.mid_y + job.size / 2.0, job.size, job.ink);
+        // Capitals sit in the middle of the row.
+        let mut draw = |line: &Placed, ink, edge| {
+            job.face.draw(&mut canvas, &line.text, line.x, line.mid_y + job.size / 2.0, job.size, ink, edge);
+        };
+        // A thin outline keeps text readable on artwork and close to the border of a small bubble.
+        let edge = match shown[job.place].plain {
+            true => job.small.then_some(colors[job.place]),
+            false => Some(if job.ink.iter().sum::<i32>() < 380 { [255; 3] } else { [0; 3] }),
+        };
+        if let Some(edge) = edge {
+            job.lines.iter().for_each(|line| draw(line, edge, true));
         }
+        job.lines.iter().for_each(|line| draw(line, job.ink, false));
         let lines: Vec<&str> = job.lines.iter().map(|l| l.text.as_str()).collect();
         report.lines.push(format!("{} {} {:.1} {}", kinds[job.place], job.mood, job.size, lines.join(" / ")));
     }
@@ -513,6 +583,15 @@ mod tests {
         let widths = lines(&room);
         let body = &widths[..widths.len() - 1];
         assert!(body.iter().max().unwrap() - body.iter().min().unwrap() <= 3, "{widths:?}");
+    }
+
+    #[test]
+    fn text_on_artwork_keeps_its_place() {
+        let p = picture(|_, _| false);
+        let beside = Rect { x: 290.0, y: 100.0, w: 60.0, h: 100.0 };
+        let room = Room::on_art(&p, TEXT, &[beside]);
+        assert_eq!(room.width, 170.0); // up to halfway to the text beside it
+        assert!(!lines(&room).is_empty());
     }
 
     #[test]

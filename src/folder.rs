@@ -1,5 +1,6 @@
 //! Works through a folder of pages. The originals are never changed.
 use crate::{
+    flux,
     learn::Memory,
     letter::{self, Styles},
     model::{self, Settings},
@@ -30,6 +31,11 @@ impl Page {
     pub fn blocks(&self) -> Result<Vec<Block>> {
         let text = std::fs::read(self.notes())?;
         serde_json::from_slice(&text).with_context(|| format!("{} has a typing mistake", self.notes().display()))
+    }
+    /// Whether FLUX still has to redraw art behind text on this page.
+    pub fn needs_art(&self) -> bool {
+        let on_art = |b: &Block| !b.plain && b.new.as_deref().is_some_and(|n| !n.trim().is_empty());
+        self.done() && !flux::layer(&self.result).exists() && self.blocks().is_ok_and(|b| b.iter().any(on_art))
     }
     fn save_blocks(&self, blocks: &[Block]) -> Result<()> {
         crate::save(&self.notes(), &serde_json::to_vec_pretty(blocks)?)
@@ -91,27 +97,34 @@ pub fn translate(
 ) -> Result<Vec<String>> {
     let mut progress = progress;
     let mut blocks = page::reading_order(page::read(&page.source, "en-US")?, settings.left_to_right);
-    let spoken: Vec<&Block> = blocks.iter().filter(|b| b.plain).collect();
+    let spoken: Vec<&Block> = blocks.iter().filter(|b| b.wanted(settings.outside)).collect();
     if !spoken.is_empty() {
         let texts: Vec<&str> = spoken.iter().map(|b| b.text.as_str()).collect();
         let learned = memory.closest(page.source.parent().unwrap_or(Path::new("")), &texts, 8)?;
         let count = spoken.len();
         let said = model::translate(settings, &spoken, &learned, stop, |n| progress(n, count))?;
-        for (block, (new, mood)) in blocks.iter_mut().filter(|b| b.plain).zip(said) {
+        for (block, (new, mood)) in blocks.iter_mut().filter(|b| b.wanted(settings.outside)).zip(said) {
             block.draft = Some(Draft { new: new.clone(), mood: mood.clone() });
             (block.new, block.mood) = (Some(new), Some(mood));
         }
     }
-    let report = letter::write(&page.source, &blocks, &page.result, styles)?;
+    let report = letter::write(&page.source, &blocks, &page.result, styles, None)?;
     page.save_blocks(&blocks)?;
-    let art = blocks.iter().filter(|b| !b.plain).map(|b| format!("left alone, on artwork: {}", b.text));
+    let art = blocks.iter().filter(|b| !b.wanted(settings.outside)).map(|b| format!("left alone, on artwork: {}", b.text));
     Ok(report.no_room.iter().map(|t| format!("no room for: {t}")).chain(art).collect())
+}
+
+/// Has FLUX redraw the art behind the text of a finished page.
+pub fn paint(page: &Page, model: &flux::Model, styles: &Styles, stop: &AtomicBool) -> Result<()> {
+    let mut painter = |patch: &image::RgbaImage| model.draw(patch, stop);
+    letter::write(&page.source, &page.blocks()?, &page.result, styles, Some(&mut painter))?;
+    Ok(())
 }
 
 /// Draws a page again from its notes and learns from the corrections in them.
 /// Returns the texts that did not fit.
 pub fn redraw(page: &Page, blocks: &[Block], styles: &Styles, memory: &Memory) -> Result<Vec<String>> {
-    let report = letter::write(&page.source, blocks, &page.result, styles)?;
+    let report = letter::write(&page.source, blocks, &page.result, styles, None)?;
     page.save_blocks(blocks)?;
     memory.corrections(&page.source, blocks)?;
     Ok(report.no_room)

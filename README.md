@@ -25,9 +25,13 @@ While this repository is private, only GitHub accounts that can see it can downl
 
 ## Install on Windows
 
-Download `Manga-Translator-Windows.zip` from the releases page and unzip it. The app is not signed, so
-if Windows warns you, choose More info, then Run anyway. The window has not been tested on a real PC
-yet.
+1. Download `Manga-Translator-Setup.exe` from the
+   [latest release](https://github.com/chanadinh/manga-translator/releases/latest) and open it. It needs no
+   administrator password.
+2. The app is not signed, so if Windows warns you, choose More info, then Run anyway.
+
+Run a newer setup to update. Remove the app in Settings > Apps. If you would rather not install it, the
+zip holds the same app. The window has not been tested on a real PC yet.
 
 ## Use it
 
@@ -40,6 +44,28 @@ yet.
 2. Open the app and drop in a folder of PNG, JPG or WebP pages.
 3. Press Translate. Pages are saved in a folder next to yours, ending in `-translate`.
 4. Click a bubble to change its words or mood. The app remembers your corrections for later pages.
+
+Text on artwork, outside the bubbles, is translated too, unless you turn that off in Options. The old
+letters are erased and the drawing behind them is rebuilt from the art around it. Signs that are part of the drawing
+are left alone; click one and type a translation to replace it. To put an original text back, clear its
+translation.
+
+### Redraw the art with FLUX
+
+For the best result, turn on "Redraw the art behind that text with FLUX" in Options. The app then downloads
+FLUX once (5 GB) and runs it itself, on Mac and Windows. It works after the translation and adds 2 minutes
+or more for each group of texts on artwork. Speech bubbles and the rest of the page are not changed. The
+redrawn art is kept in the hidden folder `.art` next to the results, so later edits are quick.
+
+- Mac: Apple silicon and macOS 26 or newer, 16 GB of memory.
+- Windows: a graphics card with Vulkan (NVIDIA, AMD or Intel), 6 GB of video memory or more is best. Not
+  tested on a real PC yet.
+
+FLUX is kept in `~/Library/Application Support/Manga Translator/flux` (Windows:
+`%APPDATA%\Manga Translator\flux`); delete that folder to get the space back. It is made of
+[stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) (MIT),
+[FLUX.2 klein 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B) (Apache 2.0) and
+[Qwen3 4B](https://huggingface.co/Qwen/Qwen3-4B) (Apache 2.0).
 
 ## Fonts
 
@@ -54,5 +80,6 @@ To use other fonts, save your own `fonts.json` in `~/Library/Application Support
 Needs Rust. `src/` does the work and `ui/` is the window, shared by both versions.
 
 - `./build-mac.sh` makes the Mac app, then `./build-dmg.sh` puts it in an installer
-- `./build-windows.sh` makes the Windows app, on a Mac with `brew install rustup mingw-w64`
+- `./build-windows.sh` makes the Windows app, on a Mac with `brew install rustup mingw-w64`,
+  then `./build-setup.sh` makes its installer (`brew install makensis`)
 - `cargo test --lib` runs the tests

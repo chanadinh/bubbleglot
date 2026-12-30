@@ -42,6 +42,10 @@ fn words(text: &str) -> HashSet<String> {
     WORD.find_iter(&text).filter(|w| w.len() > 2).map(|w| w.as_str().into()).collect()
 }
 
+fn letters(text: &str) -> String {
+    text.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
 fn alike(a: &HashSet<String>, b: &HashSet<String>) -> f64 {
     let all = a.union(b).count();
     if all == 0 { 0.0 } else { a.intersection(b).count() as f64 / all as f64 }
@@ -160,7 +164,7 @@ impl Memory {
         let found: Vec<Edit> = lines
             .into_iter()
             // A name that stays the same teaches nothing.
-            .filter(|(_, _, e, v)| !e.is_empty() && !v.is_empty() && words(e) != words(v))
+            .filter(|(_, _, e, v)| !e.is_empty() && !v.is_empty() && letters(e) != letters(v))
             .map(|(folder, page, english, vietnamese)| Edit {
                 folder: folder.to_string_lossy().into_owned(),
                 page,
@@ -259,8 +263,8 @@ mod tests {
     fn learns_from_a_windows_text_file() {
         let m = memory("text");
         let file = std::env::temp_dir().join(format!("manga-test-{}.txt", std::process::id()));
-        std::fs::write(&file, "\u{feff}Are you okay? = Có sao không?\r\nnothing here\r\nTom = Tom\r\n").unwrap();
-        assert_eq!(m.from_text(&file).unwrap(), 1);
+        std::fs::write(&file, "\u{feff}Are you okay? = Có sao không?\r\nnothing here\r\nTom = Tom!\r\nHi = Chào\r\n").unwrap();
+        assert_eq!(m.from_text(&file).unwrap(), 2);
         assert_eq!(m.load().unwrap()[0].vietnamese, "CÓ SAO KHÔNG?");
         std::fs::remove_file(&file).unwrap();
         std::fs::remove_file(&m.0).unwrap();

@@ -1,6 +1,7 @@
 //! The window. The work itself is in the library, so the Mac and PC versions match.
 #![windows_subsystem = "windows"]
 use manga::{
+    flux,
     folder::{self, Page},
     learn::Memory,
     letter,
@@ -62,6 +63,8 @@ fn said(error: anyhow::Error) -> String {
 struct PageInfo {
     name: String,
     done: bool,
+    /// FLUX could still redraw art on this page.
+    art: bool,
 }
 
 #[derive(Serialize)]
@@ -83,7 +86,7 @@ fn open_folder(path: PathBuf, app: Shared) -> Answer<FolderInfo> {
     let pages = folder::open(&folder).map_err(said)?;
     let info = FolderInfo {
         name: folder.file_name().unwrap_or_default().to_string_lossy().into_owned(),
-        pages: pages.iter().map(|p| PageInfo { name: p.name(), done: p.done() }).collect(),
+        pages: pages.iter().map(|p| PageInfo { name: p.name(), done: p.done(), art: p.needs_art() }).collect(),
     };
     *app.open.lock().unwrap() = Open { folder: Some(folder), pages };
     Ok(info)
@@ -115,6 +118,7 @@ struct Progress {
     index: usize,
     line: usize,
     lines: usize,
+    painting: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -122,6 +126,7 @@ struct Done {
     index: usize,
     remarks: Vec<String>,
     error: Option<String>,
+    art: bool,
 }
 
 /// Translates one page again, or every page that is not done yet.
@@ -139,7 +144,7 @@ fn translate(only: Option<usize>, app: Shared, handle: AppHandle) -> Answer<()> 
         if only.map_or(page.done(), |o| o != index) {
             continue;
         }
-        let tell = |line, lines| drop(handle.emit("progress", Progress { index, line, lines }));
+        let tell = |line, lines| drop(handle.emit("progress", Progress { index, line, lines, painting: false }));
         tell(0, 0);
         let result = folder::translate(page, &settings, &styles, &memory, &work.0.stop, tell);
         if work.0.stop.load(Ordering::SeqCst) {
@@ -149,9 +154,47 @@ fn translate(only: Option<usize>, app: Shared, handle: AppHandle) -> Answer<()> 
             Ok(remarks) => (remarks, None),
             Err(e) => (vec![], Some(said(e))),
         };
-        let _ = handle.emit("page-done", Done { index, remarks, error });
+        if only.is_some() && error.is_none() {
+            let _ = std::fs::remove_file(flux::layer(&page.result)); // FLUX draws this page again too
+        }
+        let _ = handle.emit("page-done", Done { index, remarks, error, art: page.needs_art() });
+    }
+    // FLUX comes last: it does not fit in memory together with the translator.
+    let wanted = |(index, page): &(usize, &Page)| only.is_none_or(|o| o == *index) && page.needs_art();
+    let paint: Vec<(usize, &Page)> = pages.iter().enumerate().filter(wanted).collect();
+    if !settings.flux || paint.is_empty() || work.0.stop.load(Ordering::SeqCst) {
+        return Ok(());
+    }
+    let flux = flux::Model::default();
+    if !flux.installed() {
+        return Err("The pages are translated, but the art was not redrawn: FLUX is not downloaded yet. Turn it on again in Options.".into());
+    }
+    model::unload(&settings);
+    for (index, page) in paint {
+        let _ = handle.emit("progress", Progress { index, line: 0, lines: 0, painting: true });
+        let result = folder::paint(page, &flux, &styles, &work.0.stop);
+        if work.0.stop.load(Ordering::SeqCst) {
+            break;
+        }
+        let _ = handle.emit("page-done", Done { index, remarks: vec![], error: result.err().map(said), art: page.needs_art() });
     }
     Ok(())
+}
+
+/// The size of FLUX in GB while it is not downloaded yet.
+#[tauri::command(async)]
+fn flux_missing() -> Option<f64> {
+    (!flux::Model::default().installed()).then(|| flux::Model::size() as f64 / 1e9)
+}
+
+#[tauri::command(async)]
+fn get_flux(app: Shared, handle: AppHandle) -> Answer<()> {
+    let work = Work::start(&app)?;
+    let tell = |bytes: u64| drop(handle.emit("download", bytes as f64 / 1e9));
+    match flux::Model::default().install(&work.0.stop, tell) {
+        Err(_) if work.0.stop.load(Ordering::SeqCst) => Ok(()),
+        other => other.map_err(said),
+    }
 }
 
 #[tauri::command]
@@ -269,7 +312,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             open_folder, pick_folder, pick_text, bubbles, translate, stop, apply, learn, learned, forget, settings,
-            save_settings, models, reveal
+            save_settings, models, reveal, flux_missing, get_flux
         ])
         .run(tauri::generate_context!())
         .expect("could not open the window");

@@ -15,6 +15,9 @@ and up-to-date Windows 10 already have it.
 If it says Windows can't read English: Settings > Time & language >
 Language & region > Add a language > English (United States).
 
+To have FLUX redraw the art behind text outside the bubbles, turn it on in
+Options. The app downloads it once (5 GB). It needs a graphics card with Vulkan.
+
 Comic fonts: put them in a folder called "fonts" next to the app. Without them
 the app uses a plain Windows font.
 manga.exe is the same tool for the command line.

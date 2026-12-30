@@ -1,11 +1,14 @@
 //! The same tool for the command line.
 use anyhow::{Context, Result, bail};
-use manga::{folder, learn::Memory, letter, model::Settings, page};
+use manga::{flux, folder, learn::Memory, letter, model::{self, Settings}, page};
 use std::sync::atomic::AtomicBool;
 
 const HELP: &str = "\
 manga translate FOLDER [--page NAME] [--redo] [--ltr] [--notes TEXT] [--model NAME] [--address URL]
+                [--bubbles-only]            leaves text on artwork as it is
 manga redraw    FOLDER [--page NAME]        draws again after you change the .json files
+manga paint     FOLDER [--page NAME]        FLUX redraws the art behind removed text
+                                            (downloads it first if needed, 5 GB)
 manga learn     ENGLISH_FOLDER VIETNAMESE_FOLDER
 manga learn     LINES.txt                   lines like: Are you okay? = Có sao không?
 manga read      IMAGE [LANGUAGE]            shows the text it finds
@@ -19,6 +22,7 @@ fn main() -> Result<()> {
         let mut value = || args.next().with_context(|| format!("{arg} needs a value"));
         match arg.as_str() {
             "--ltr" => settings.left_to_right = true,
+            "--bubbles-only" => settings.outside = false,
             "--redo" => redo = true,
             "--page" => only = Some(value()?),
             "--notes" => settings.notes = value()?,
@@ -35,7 +39,7 @@ fn main() -> Result<()> {
         ["read", image, language] => print_blocks(image, language),
         ["write", image, notes, out] => {
             let blocks: Vec<page::Block> = serde_json::from_slice(&std::fs::read(notes)?)?;
-            let report = letter::write(image.as_ref(), &blocks, out.as_ref(), &styles)?;
+            let report = letter::write(image.as_ref(), &blocks, out.as_ref(), &styles, None)?;
             println!("{}", report.lines.join("\n"));
             report.no_room.iter().for_each(|t| println!("no room for: {t}"));
             Ok(())
@@ -47,6 +51,21 @@ fn main() -> Result<()> {
         }
         ["learn", lines] => {
             println!("Learned {} lines", memory.from_text(&std::path::absolute(lines)?)?);
+            Ok(())
+        }
+        ["paint", folder] => {
+            let model = flux::Model::default();
+            if !model.installed() {
+                println!("Downloading FLUX, {:.1} GB…", flux::Model::size() as f64 / 1e9);
+                model.install(&AtomicBool::new(false), |_| {})?;
+            }
+            model::unload(&settings);
+            for page in folder::open(&std::path::absolute(folder)?)? {
+                if only.as_ref().map_or(page.needs_art(), |name| *name == page.name()) {
+                    folder::paint(&page, &model, &styles, &AtomicBool::new(false))?;
+                    println!("{} done", page.name());
+                }
+            }
             Ok(())
         }
         [action @ ("translate" | "redraw"), folder] => {

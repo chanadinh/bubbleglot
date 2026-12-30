@@ -50,7 +50,7 @@ pub struct Block {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lines: Option<Vec<[f64; 4]>>,
     pub line_height: f64,
-    /// false: the text sits on artwork, so it is left alone.
+    /// false: the text sits on artwork, outside a bubble or box.
     pub plain: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shape: Option<String>,
@@ -64,6 +64,12 @@ pub struct Block {
 }
 
 impl Block {
+    /// Text on artwork is only worth translating when it has real words in it and can
+    /// be erased cleanly, which a "sign" that is part of the drawing can not.
+    pub fn wanted(&self, outside: bool) -> bool {
+        static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{L}{2}").unwrap());
+        self.plain || (outside && self.shape.as_deref() == Some("art") && WORD.is_match(&self.text))
+    }
     pub fn rect(&self, p: &RgbaImage) -> Rect {
         let (w, h) = (p.width() as f64, p.height() as f64);
         Rect { x: self.area[0] * w, y: self.area[1] * h, w: self.area[2] * w, h: self.area[3] * h }
@@ -157,6 +163,276 @@ pub fn blank(p: &mut RgbaImage, block: &Block) -> Color {
     paint
 }
 
+/// Joined pixels of one kind inside an area, skipping those that run into its edge:
+/// letters end inside their own area, artwork does not.
+fn islands(kind: &[bool], w: usize, h: usize) -> Vec<Vec<usize>> {
+    let (mut seen, mut found) = (vec![false; kind.len()], vec![]);
+    for start in 0..kind.len() {
+        if !kind[start] || seen[start] {
+            continue;
+        }
+        seen[start] = true;
+        let (mut island, mut next, mut edge) = (vec![start], 0, false);
+        while next < island.len() {
+            let (x, y) = (island[next] % w, island[next] / w);
+            next += 1;
+            edge |= x == 0 || y == 0 || x == w - 1 || y == h - 1;
+            for (i, _) in around(x, y, w, h) {
+                if kind[i] && !seen[i] {
+                    seen[i] = true;
+                    island.push(i);
+                }
+            }
+        }
+        if !edge {
+            found.push(island);
+        }
+    }
+    found
+}
+
+fn around(x: usize, y: usize, w: usize, h: usize) -> impl Iterator<Item = (usize, bool)> {
+    let steps = [(0, 1), (1, 0), (0, -1), (-1, 0), (1, 1), (1, -1), (-1, 1), (-1, -1)];
+    steps.into_iter().enumerate().filter_map(move |(n, (dx, dy))| {
+        let (x, y) = (x.checked_add_signed(dx)?, y.checked_add_signed(dy)?);
+        (x < w && y < h).then_some((y * w + x, n < 4))
+    })
+}
+
+/// Islands about as tall as a letter: not the dots and holes, and not the outline of a whole word.
+fn like_letters(islands: Vec<Vec<usize>>, w: usize, line: f64) -> Vec<Vec<usize>> {
+    let span = |all: &mut dyn Iterator<Item = usize>| {
+        let (low, high) = all.fold((usize::MAX, 0), |(a, b), v| (a.min(v), b.max(v)));
+        (high - low + 1) as f64
+    };
+    let fits = |i: &Vec<usize>| {
+        let (wide, tall) = (span(&mut i.iter().map(|i| i % w)), span(&mut i.iter().map(|i| i / w)));
+        tall > line * 0.2 && tall < line * 1.2 && wide < line * 1.6
+    };
+    islands.into_iter().filter(fits).collect()
+}
+
+/// How much of these islands lies within an island of the other kind.
+fn nested(inner: &[Vec<usize>], outer: &[Vec<usize>], w: usize) -> usize {
+    let frame = |island: &Vec<usize>| {
+        let (xs, ys) = (island.iter().map(|i| i % w), island.iter().map(|i| i / w));
+        (xs.clone().min(), ys.clone().min(), xs.max(), ys.max())
+    };
+    let outer: Vec<_> = outer.iter().map(frame).collect();
+    let inside = |i: &&Vec<usize>| {
+        let f = frame(i);
+        outer.iter().any(|o| o.0 < f.0 && o.1 < f.1 && o.2 > f.2 && o.3 > f.3)
+    };
+    inner.iter().filter(inside).map(Vec::len).sum()
+}
+
+/// The letters of one text on artwork.
+struct Letters {
+    pixels: Vec<(i32, i32)>,
+    ink: Color,
+    /// How tall one letter is.
+    tall: f64,
+    /// Most lines have letters that stand out from the art.
+    clear: bool,
+}
+
+fn letters(p: &RgbaImage, block: &Block) -> Letters {
+    let (wide, high) = (p.width() as f64, p.height() as f64);
+    let own = [block.area];
+    let line = block.line_height * high;
+    let more = line * 0.1;
+    let rows = block.lines.as_deref().unwrap_or(&own).iter().map(|r| {
+        let (x, y) = (r[0] * wide - more, r[1] * high - more);
+        Pixels::new(p, x, y, (r[0] + r[2]) * wide + more, (r[1] + r[3]) * high + more)
+    });
+    let rows: Vec<Pixels> = rows.collect();
+    let (x0, y0) = (rows.iter().map(|r| r.x0).min().unwrap(), rows.iter().map(|r| r.y0).min().unwrap());
+    let (x1, y1) = (rows.iter().map(|r| r.x1).max().unwrap(), rows.iter().map(|r| r.y1).max().unwrap());
+    let (w, h) = ((x1 - x0 + 1) as usize, (y1 - y0 + 1) as usize);
+    let at = |i: usize| (x0 + (i % w) as i32, y0 + (i / w) as i32);
+    let find = |dark: bool| {
+        let fits = |c: Color| if dark { light(c) < 110 } else { light(c) > 150 };
+        let kind: Vec<bool> =
+            (0..w * h).map(|i| rows.iter().any(|r| r.holds(at(i))) && fits(color(p, at(i).0, at(i).1))).collect();
+        islands(&kind, w, h)
+    };
+    // Black letters or white ones: whichever kind has more in it that looks like letters.
+    let (black, white) = (find(true), find(false));
+    let size = |all: &Vec<Vec<usize>>| all.iter().map(Vec::len).sum::<usize>();
+    let shapes = (like_letters(black.clone(), w, line), like_letters(white.clone(), w, line));
+    let inside = |inner: &Vec<Vec<usize>>, outer: &Vec<Vec<usize>>| nested(inner, outer, w) * 2 > size(outer);
+    let dark = if inside(&shapes.0, &shapes.1) {
+        true // black letters, each in its own white outline
+    } else {
+        size(&shapes.0) >= size(&shapes.1) && !inside(&shapes.1, &shapes.0)
+    };
+    let (all, shapes) = if dark { (black, shapes.0) } else { (white, shapes.1) };
+    let mut heights: Vec<usize> = shapes
+        .iter()
+        .map(|i| i.iter().map(|i| i / w).max().unwrap() - i.iter().map(|i| i / w).min().unwrap() + 1)
+        .collect();
+    heights.sort_unstable();
+    let tall = heights.get(heights.len() / 2).map_or(line * 0.6, |h| *h as f64);
+    let mut pixels: Vec<(i32, i32)> = all.concat().into_iter().map(at).collect();
+    let real: Vec<(i32, i32)> = shapes.concat().into_iter().map(at).collect();
+    let ink = if real.is_empty() { if dark { [0; 3] } else { [255; 3] } } else { middle(p, &real) };
+    // A line without clear letters goes as a whole.
+    let mut unclear = 0;
+    for r in &rows {
+        let area = (r.x1 - r.x0 + 1) * (r.y1 - r.y0 + 1);
+        if (pixels.iter().filter(|&&at| r.holds(at)).count() as i32) * 25 < area {
+            unclear += 1;
+            pixels.extend((r.y0..=r.y1).flat_map(|y| (r.x0..=r.x1).map(move |x| (x, y))));
+        }
+    }
+    Letters { pixels, ink, tall, clear: unclear * 2 < rows.len() && heights.len() > 1 }
+}
+
+fn light(c: Color) -> i32 {
+    (c[0] * 30 + c[1] * 59 + c[2] * 11) / 100
+}
+
+/// What `erase` did.
+pub struct Erased {
+    /// The color of each text's letters.
+    pub inks: Vec<Color>,
+    /// Pixels of art that were behind letters, and pixels of art that were not touched.
+    pub hole: Vec<bool>,
+    pub known: Vec<bool>,
+}
+
+/// Wipes texts that sit on artwork, all at once so that none of them smears into
+/// another, and fills their place in from the art around it. `bubbles` are left alone.
+pub fn erase(p: &mut RgbaImage, texts: &[&Block], bubbles: &[(Rect, Color)]) -> Erased {
+    let (w, h) = (p.width() as usize, p.height() as usize);
+    let index = |x: i32, y: i32| y as usize * w + x as usize;
+    let mut colors: Vec<Color> =
+        p.pixels().map(|c| [c.0[0] as i32, c.0[1] as i32, c.0[2] as i32]).collect();
+    let mut gone = vec![false; w * h];
+    let (mut inks, mut edges) = (vec![], vec![]);
+    for block in texts {
+        let Letters { pixels, ink, tall, .. } = letters(p, block);
+        let mut ring: Vec<usize> = pixels.into_iter().map(|(x, y)| index(x, y)).collect();
+        ring.iter().for_each(|&i| gone[i] = true);
+        for _ in 0..2 {
+            let edge: Vec<usize> = ring.iter().flat_map(|&i| around(i % w, i / w, w, h).map(|n| n.0)).collect();
+            for i in edge {
+                if !gone[i] {
+                    gone[i] = true; // the soft edge of the letters
+                    ring.push(i);
+                }
+            }
+        }
+        edges.push((ring, light(ink) < 128, (tall * 0.35) as usize));
+        inks.push(ink);
+    }
+    // The inside of the bubbles and their border.
+    let (mut bubble, mut owner) = (vec![false; w * h], vec![usize::MAX; w * h]);
+    for (number, (r, paint)) in bubbles.iter().enumerate() {
+        let start = index(r.mid_x() as i32, r.mid_y() as i32);
+        let mut ring = vec![start];
+        bubble[start] = true;
+        while let Some(i) = ring.pop() {
+            for (n, _) in around(i % w, i / w, w, h) {
+                if !bubble[n] && !gone[n] && close(colors[n], *paint, 30) {
+                    (bubble[n], owner[n]) = (true, number);
+                    ring.push(n);
+                }
+            }
+        }
+    }
+    for _ in 0..3 {
+        let border: Vec<usize> = (0..w * h)
+            .filter(|&i| !bubble[i] && around(i % w, i / w, w, h).any(|n| bubble[n.0]))
+            .collect();
+        border.into_iter().filter(|&i| !gone[i]).for_each(|i| bubble[i] = true);
+    }
+    // Follow the outline of the letters where it sticks out, and then the soft edge.
+    for (mut ring, dark, most) in edges {
+        for step in 0..most + 2 {
+            let mut next = vec![];
+            for &i in &ring {
+                for (n, _) in around(i % w, i / w, w, h) {
+                    let outline = if dark { light(colors[n]) > 190 } else { light(colors[n]) < 70 };
+                    if !gone[n] && !bubble[n] && (outline || step >= most) {
+                        gone[n] = true;
+                        next.push(n);
+                    }
+                }
+            }
+            if step < most {
+                ring.extend(next); // the soft edge starts from everything found so far
+            } else {
+                ring = next;
+            }
+        }
+    }
+    // Letters inside a bubble get its color, not that of the art around it.
+    let mut inside = vec![usize::MAX; w * h];
+    let edge = |i: &usize| !gone[*i] && around(i % w, i / w, w, h).any(|n| gone[n.0]);
+    let mut queue: std::collections::VecDeque<usize> = (0..w * h).filter(edge).collect();
+    queue.iter().for_each(|&i| inside[i] = owner[i]);
+    let mut seen: Vec<bool> = gone.iter().map(|g| !g).collect();
+    while let Some(i) = queue.pop_front() {
+        for (n, _) in around(i % w, i / w, w, h) {
+            if !seen[n] {
+                (seen[n], inside[n]) = (true, inside[i]);
+                queue.push_back(n);
+            }
+        }
+    }
+    let mut art = gone.clone();
+    for i in (0..w * h).filter(|&i| gone[i] && inside[i] != usize::MAX) {
+        (colors[i], bubble[i], art[i]) = (bubbles[inside[i]].1, true, false);
+    }
+    fill(&mut colors, &art, &bubble, w, h);
+    for (i, c) in p.pixels_mut().enumerate().filter(|(i, _)| gone[*i]) {
+        c.0 = [colors[i][0] as u8, colors[i][1] as u8, colors[i][2] as u8, 255];
+    }
+    let known = (0..w * h).map(|i| !gone[i] && !bubble[i]).collect();
+    Erased { inks, hole: art, known }
+}
+
+/// Fills the missing pixels smoothly, from the edge inwards. Bubbles do not count as art.
+fn fill(colors: &mut [Color], gone: &[bool], bubble: &[bool], w: usize, h: usize) {
+    let mut values: Vec<[f32; 3]> = colors.iter().map(|c| c.map(|v| v as f32)).collect();
+    let mut known: Vec<bool> = (0..w * h).map(|i| !gone[i] && !bubble[i]).collect();
+    let mut order: Vec<usize> = vec![];
+    let mut ring: Vec<usize> = (0..w * h).filter(|&i| gone[i]).collect();
+    while !ring.is_empty() {
+        let mut done = vec![];
+        for &i in &ring {
+            let near: Vec<usize> = around(i % w, i / w, w, h).map(|n| n.0).filter(|&n| known[n]).collect();
+            if !near.is_empty() {
+                let mean = |c| near.iter().map(|&n| values[n][c]).sum::<f32>() / near.len() as f32;
+                done.push((i, [mean(0), mean(1), mean(2)]));
+            }
+        }
+        if done.is_empty() {
+            break; // nothing around to fill from
+        }
+        for (i, value) in done {
+            (values[i], known[i]) = (value, true);
+            order.push(i);
+        }
+        ring.retain(|&i| !known[i]);
+    }
+    order.sort_unstable();
+    for _ in 0..150 {
+        for &i in &order {
+            let (mut sum, mut count) = ([0f32; 3], 0f32);
+            for (n, _) in around(i % w, i / w, w, h).filter(|n| n.1 && known[n.0]) {
+                (0..3).for_each(|c| sum[c] += values[n][c]);
+                count += 1.0;
+            }
+            (0..3).for_each(|c| values[i][c] += 1.7 * (sum[c] / count - values[i][c]));
+        }
+    }
+    // The smooth fill is only the start: rebuild the lines and shading from the art around it.
+    crate::repair::repair(&mut values, gone, bubble, w, h);
+    order.iter().for_each(|&i| colors[i] = values[i].map(|v| (v.round() as i32).clamp(0, 255)));
+}
+
 /// Opens a page on a white background.
 pub fn open(path: &Path) -> Result<RgbaImage> {
     let reader = image::ImageReader::open(path)?.with_guessed_format()?;
@@ -199,9 +475,60 @@ fn group(mut lines: Vec<ocr::Line>) -> Vec<Vec<ocr::Line>> {
     groups
 }
 
+/// The lines of one text as pixels, with a little space around each.
+fn padded(p: &RgbaImage, lines: &[ocr::Line]) -> Vec<Pixels> {
+    let pad = (line_height(lines) * 0.2).max(2.0);
+    let grow = |r: Rect| Pixels::new(p, r.x - pad, r.y - pad, r.right() + pad, r.bottom() + pad);
+    lines.iter().map(|l| grow(l.area)).collect()
+}
+
+fn line_height(lines: &[ocr::Line]) -> f64 {
+    let mut heights: Vec<f64> = lines.iter().map(|l| l.area.h).collect();
+    heights.sort_by(f64::total_cmp);
+    heights[heights.len() / 2]
+}
+
+/// Whether one even color surrounds these lines, as in a bubble or box.
+fn is_plain(p: &RgbaImage, lines: &[ocr::Line]) -> bool {
+    let around = outline(&padded(p, lines));
+    let usual = middle(p, &around);
+    let same = around.iter().filter(|&&(x, y)| close(color(p, x, y), usual, 40)).count();
+    same * 10 > around.len() * 9
+}
+
+/// A white bubble also has some white to the left and right of its text, which
+/// the white outline of letters on artwork does not.
+fn in_bubble(p: &RgbaImage, lines: &[ocr::Line]) -> bool {
+    let more = lines[0].area.h * 0.45;
+    let sides = lines.iter().flat_map(|l| {
+        let a = l.area;
+        let r = Pixels::new(p, a.x - more, a.y, a.right() + more, a.bottom());
+        (r.y0..=r.y1).flat_map(move |y| [(r.x0, y), (r.x1, y)])
+    });
+    let sides: Vec<(i32, i32)> = sides.collect();
+    let white = sides.iter().filter(|&&(x, y)| close(color(p, x, y), [255; 3], 30)).count();
+    // Letters of another text may touch it on one side.
+    let around = outline(&padded(p, lines));
+    let even = around.iter().filter(|&&(x, y)| close(color(p, x, y), [255; 3], 30)).count();
+    even * 10 > around.len() * 7 && white * 10 > sides.len() * 8
+}
+
+/// Splits text on artwork from a bubble right above or below it.
+fn separate(p: &RgbaImage, mut lines: Vec<ocr::Line>) -> Vec<Vec<ocr::Line>> {
+    if !is_plain(p, &lines) {
+        for k in (1..lines.len()).rev() {
+            if in_bubble(p, &lines[..k]) || in_bubble(p, &lines[k..]) {
+                let rest = lines.split_off(k);
+                return vec![lines, rest];
+            }
+        }
+    }
+    vec![lines]
+}
+
 pub fn read(path: &Path, language: &str) -> Result<Vec<Block>> {
     let mut p = open(path)?;
-    let groups = group(ocr::lines(&p, language)?);
+    let groups: Vec<_> = group(ocr::lines(&p, language)?).into_iter().flat_map(|g| separate(&p, g)).collect();
     let (w, h) = (p.width() as f64, p.height() as f64);
     let part = |b: &Pixels| {
         let (x, y) = (b.x0 as f64 / w, b.y0 as f64 / h);
@@ -210,30 +537,26 @@ pub fn read(path: &Path, language: &str) -> Result<Vec<Block>> {
     let mut blocks: Vec<Block> = groups
         .iter()
         .map(|group| {
-            let mut heights: Vec<f64> = group.iter().map(|l| l.area.h).collect();
-            heights.sort_by(f64::total_cmp);
-            let line = heights[heights.len() / 2];
-            let pad = (line * 0.2).max(2.0);
-            let grow = |r: Rect| Pixels::new(&p, r.x - pad, r.y - pad, r.right() + pad, r.bottom() + pad);
-            let rows: Vec<Pixels> = group.iter().map(|l| grow(l.area)).collect();
-            let around = outline(&rows);
-            let usual = middle(&p, &around);
-            let same = around.iter().filter(|&&(x, y)| close(color(&p, x, y), usual, 40)).count();
+            let all = group.iter().skip(1).fold(group[0].area, |r, l| r.union(&l.area));
+            let pad = (line_height(group) * 0.2).max(2.0);
             Block {
                 text: group.iter().map(|l| l.text.trim()).collect::<Vec<_>>().join(" "),
-                area: part(&grow(group.iter().skip(1).fold(group[0].area, |r, l| r.union(&l.area)))),
-                lines: Some(rows.iter().map(part).collect()),
-                line_height: line / h,
-                plain: same as f64 > around.len() as f64 * 0.9,
+                area: part(&Pixels::new(&p, all.x - pad, all.y - pad, all.right() + pad, all.bottom() + pad)),
+                lines: Some(padded(&p, group).iter().map(part).collect()),
+                line_height: line_height(group) / h,
+                plain: is_plain(&p, group),
                 ..Block::default()
             }
         })
         .collect();
+    let original = p.clone();
     let colors: Vec<Option<Color>> = blocks.iter().map(|b| b.plain.then(|| blank(&mut p, b))).collect();
     for (block, paint) in blocks.iter_mut().zip(colors) {
         if let Some(paint) = paint {
             let is_box = crate::letter::Room::new(&p, paint, block.rect(&p), &[]).is_box;
             block.shape = Some(if is_box { "box" } else { "bubble" }.into());
+        } else {
+            block.shape = Some(if letters(&original, block).clear { "art" } else { "sign" }.into());
         }
     }
     Ok(blocks)
@@ -261,6 +584,45 @@ pub fn reading_order(mut blocks: Vec<Block>, left_to_right: bool) -> Vec<Block> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn letters_on_artwork_are_removed() {
+        // Black bars in a white outline, like letters, on a gray gradient.
+        let bar = |x: u32, y: u32, more: u32| {
+            (30 - more..70 + more).contains(&y) && (30..170).step_by(20).any(|l| (l - more..l + 6 + more).contains(&x))
+        };
+        let art = |x: u32| 120 + (x / 8) as u8;
+        let mut p = RgbaImage::from_fn(200, 100, |x, y| {
+            let v = if bar(x, y, 0) { 0 } else if bar(x, y, 3) { 255 } else { art(x) };
+            image::Rgba([v, v, v, 255])
+        });
+        let block = Block { area: [0.12, 0.25, 0.76, 0.5], line_height: 0.4, ..Block::default() };
+        assert_eq!(erase(&mut p, &[&block], &[]).inks, [[0; 3]]);
+        let worst = p.enumerate_pixels().map(|(x, _, c)| (c.0[0] as i32 - art(x) as i32).abs()).max().unwrap();
+        assert!(worst < 12, "{worst}");
+    }
+
+    #[test]
+    fn text_over_a_bubble_does_not_smear_it() {
+        // Left half: a white bubble. Right half: dark art. Letters cross the border.
+        let bar = |x: u32, y: u32| (40..60).contains(&y) && (40..160).step_by(12).any(|l| (l..l + 4).contains(&x));
+        let side = |x: u32| if x < 100 { 255 } else { 70 };
+        let mut p = RgbaImage::from_fn(200, 100, |x, y| {
+            let v = if bar(x, y) { 0 } else { side(x) };
+            image::Rgba([v, v, v, 255])
+        });
+        let block = Block { area: [0.17, 0.36, 0.7, 0.28], line_height: 0.24, ..Block::default() };
+        erase(&mut p, &[&block], &[(Rect { x: 10.0, y: 5.0, w: 20.0, h: 10.0 }, [255; 3])]);
+        assert_eq!((p.get_pixel(54, 50).0[0], p.get_pixel(20, 50).0[0]), (255, 255));
+        assert!(p.get_pixel(150, 50).0[0] < 90);
+    }
+
+    #[test]
+    fn marks_on_artwork_are_not_words() {
+        let block = |text: &str| Block { text: text.into(), shape: Some("art".into()), ..Block::default() };
+        assert!(block("BACK THEN").wanted(true) && !block("BACK THEN").wanted(false));
+        assert!(!block("!? 1").wanted(true));
+    }
 
     fn line(text: &str, x: f64, y: f64) -> ocr::Line {
         ocr::Line { text: text.into(), area: Rect { x, y, w: 100.0, h: 20.0 } }

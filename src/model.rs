@@ -24,11 +24,15 @@ pub struct Settings {
     /// Who is talking, and how they should sound.
     pub notes: String,
     pub left_to_right: bool,
+    /// Also translate text on artwork, outside bubbles and boxes.
+    pub outside: bool,
+    /// FLUX in Draw Things redraws the art behind that text.
+    pub flux: bool,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { address: "http://127.0.0.1:11434".into(), model: "heretic".into(), notes: String::new(), left_to_right: false }
+        Settings { address: "http://127.0.0.1:11434".into(), model: "heretic".into(), notes: String::new(), left_to_right: false, outside: true, flux: false }
     }
 }
 
@@ -75,6 +79,12 @@ pub fn models(settings: &Settings) -> Result<Vec<String>> {
     Ok(names)
 }
 
+/// Takes the model out of memory, to make room for another one.
+pub fn unload(settings: &Settings) {
+    let body = json!({"model": settings.model, "keep_alive": 0});
+    let _ = agent(Duration::from_secs(20)).post(settings.url("/api/generate")).send_json(body);
+}
+
 fn prompt(blocks: &[&Block], learned: &[Edit], notes: &str) -> String {
     // Short instructions work best: with more rules and examples, small models
     // copied the examples into the page.
@@ -109,10 +119,10 @@ fn prompt(blocks: &[&Block], learned: &[Edit], notes: &str) -> String {
     out + &lines.join("\n")
 }
 
-fn check_mood(mood: &str, new: &str, is_box: bool, loud: bool) -> String {
+fn check_mood(mood: &str, new: &str, shape: &str, loud: bool) -> String {
     let mood = match mood {
-        "speech" if is_box => "narration",
-        "narration" if !is_box => "speech", // captions are boxes; a bubble is someone talking
+        "speech" if shape == "box" => "narration",
+        "narration" if shape == "bubble" => "speech", // captions are boxes; a bubble is someone talking
         other => other,
     };
     // Big letters with ! are shouting, even when the model says plain speech.
@@ -195,7 +205,7 @@ fn finish(answer: &str, blocks: &[&Block]) -> Result<Vec<(String, String)>> {
     let usual = heights[heights.len() / 2];
     Ok((said.into_iter().zip(blocks))
         .map(|((new, mood), b)| {
-            let mood = check_mood(&mood, &new, b.shape.as_deref() == Some("box"), b.line_height > usual * 1.35);
+            let mood = check_mood(&mood, &new, b.shape.as_deref().unwrap_or("bubble"), b.line_height > usual * 1.35);
             (new, mood)
         })
         .collect())
@@ -207,10 +217,10 @@ mod tests {
 
     #[test]
     fn moods_follow_the_shape_and_size() {
-        assert_eq!(check_mood("narration", "A", false, false), "speech");
-        assert_eq!(check_mood("speech", "A", true, false), "narration");
-        assert_eq!(check_mood("speech", "A!", false, true), "shout");
-        assert_eq!(check_mood("nervous", "A!", false, false), "nervous");
+        assert_eq!(check_mood("narration", "A", "bubble", false), "speech");
+        assert_eq!(check_mood("speech", "A", "box", false), "narration");
+        assert_eq!(check_mood("speech", "A!", "bubble", true), "shout");
+        assert_eq!(check_mood("nervous", "A!", "art", false), "nervous");
     }
 
     #[test]

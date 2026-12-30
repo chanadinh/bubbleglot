@@ -1,10 +1,12 @@
 //! Translates English comic pages into Vietnamese on this computer.
+pub mod flux;
 pub mod folder;
 pub mod learn;
 pub mod letter;
 pub mod model;
 pub mod ocr;
 pub mod page;
+pub mod repair;
 
 use std::path::PathBuf;
 

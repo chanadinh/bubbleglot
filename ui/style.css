@@ -54,6 +54,7 @@ textarea { resize: vertical; font-size: 14px; }
 #editor .main { margin-top: 8px; }
 dialog { width: min(480px, 92vw); border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text); padding: 18px; }
 dialog::backdrop { background: #0006; }
+.check { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text); }
 .small { color: var(--soft); font-size: 12px; margin: 0; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 0; }
 .end { justify-content: flex-end; }
