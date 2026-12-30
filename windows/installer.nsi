@@ -3,6 +3,7 @@
 Unicode true
 !include MUI2.nsh
 !include LogicLib.nsh
+!include FileFunc.nsh
 
 !define NAME "Manga Translator"
 !define EXE "${NAME}.exe"
@@ -36,14 +37,45 @@ VIAddVersionKey "LegalCopyright" ""
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
+Var Update  ; 1 when the app updates itself
+Var Restart ; 1 when it should open again afterwards
+
+Function .onInit
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/UPDATE" $1
+  ${IfNot} ${Errors}
+    StrCpy $Update 1
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $0 "/RESTART" $1
+  ${IfNot} ${Errors}
+    StrCpy $Restart 1
+  ${EndIf}
+FunctionEnd
+
+Function .onInstSuccess
+  ${If} $Restart == 1
+    Exec '"$INSTDIR\${EXE}"'
+  ${EndIf}
+FunctionEnd
+
 ; Windows can't replace a program while it is open.
 !macro WaitUntilClosed
+  StrCpy $1 0
   ${DoWhile} ${FileExists} "$INSTDIR\${EXE}"
     ClearErrors
     FileOpen $0 "$INSTDIR\${EXE}" a
     ${IfNot} ${Errors}
       FileClose $0
       ${ExitDo}
+    ${EndIf}
+    ; An update starts while the app is still closing.
+    ${If} $Update == 1
+    ${AndIf} $1 < 60
+      IntOp $1 $1 + 1
+      Sleep 500
+      ${Continue}
     ${EndIf}
     MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Please close ${NAME}, then click Retry." /SD IDCANCEL IDRETRY +2
     Abort "${NAME} is still open."
@@ -90,6 +122,11 @@ Section "${NAME}"
 SectionEnd
 
 Section "Desktop shortcut"
+  ; An update does not bring back a shortcut that was removed.
+  ${If} $Update == 1
+  ${AndIfNot} ${FileExists} "$DESKTOP\${NAME}.lnk"
+    Return
+  ${EndIf}
   CreateShortcut "$DESKTOP\${NAME}.lnk" "$INSTDIR\${EXE}"
 SectionEnd
 

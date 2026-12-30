@@ -4,6 +4,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use unicode_normalization::UnicodeNormalization;
 use std::{
     io::{BufRead, BufReader},
     sync::{
@@ -28,11 +29,13 @@ pub struct Settings {
     pub outside: bool,
     /// FLUX in Draw Things redraws the art behind that text.
     pub flux: bool,
+    /// Look for a new version when the app opens.
+    pub updates: bool,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { address: "http://127.0.0.1:11434".into(), model: "heretic".into(), notes: String::new(), left_to_right: false, outside: true, flux: false }
+        Settings { address: "http://127.0.0.1:11434".into(), model: "heretic".into(), notes: String::new(), left_to_right: false, outside: true, flux: false, updates: true }
     }
 }
 
@@ -135,18 +138,32 @@ pub fn translate(
 ) -> Result<Vec<(String, String)>> {
     let count = blocks.len();
     let text = json!({"type": "string"});
+    let format = json!({
+        "type": "object", "required": ["translations"],
+        "properties": {"translations": {
+            "type": "array", "minItems": count, "maxItems": count,
+            "items": {
+                "type": "object", "required": ["speaker", "meaning", "vietnamese", "mood"],
+                "properties": {"speaker": text, "meaning": text, "vietnamese": text,
+                               "mood": {"type": "string", "enum": MOODS}}}}}});
+    let answer = chat(settings, prompt(blocks, learned, &settings.notes), format, 0.3, stop, |answer| {
+        progress(answer.matches("\"mood\"").count())
+    })?;
+    let mut said = finish(&answer, blocks)?;
+    // A failed second try must not lose the page.
+    match no_english(settings, blocks, learned, &mut said, stop) {
+        Err(_) if stop.load(Ordering::Relaxed) => bail!("stopped"),
+        _ => Ok(said),
+    }
+}
+
+/// Sends one question and returns the answer. `each` sees the answer as it grows.
+fn chat(settings: &Settings, question: String, format: Value, temperature: f64, stop: &AtomicBool, mut each: impl FnMut(&str)) -> Result<String> {
     let body = json!({
         "model": settings.model, "stream": true, "think": false,
-        "messages": [{"role": "user", "content": prompt(blocks, learned, &settings.notes)}],
-        "options": {"temperature": 0.3, "num_ctx": 8192},
-        "format": {
-            "type": "object", "required": ["translations"],
-            "properties": {"translations": {
-                "type": "array", "minItems": count, "maxItems": count,
-                "items": {
-                    "type": "object", "required": ["speaker", "meaning", "vietnamese", "mood"],
-                    "properties": {"speaker": text, "meaning": text, "vietnamese": text,
-                                   "mood": {"type": "string", "enum": MOODS}}}}}},
+        "messages": [{"role": "user", "content": question}],
+        "options": {"temperature": temperature, "num_ctx": 8192},
+        "format": format,
     });
     let mut reply = agent(Duration::from_secs(1800))
         .post(settings.url("/api/chat"))
@@ -168,9 +185,9 @@ pub fn translate(
             bail!("Ollama: {error}");
         }
         answer += piece["message"]["content"].as_str().unwrap_or("");
-        progress(answer.matches("\"mood\"").count());
+        each(&answer);
     }
-    finish(&answer, blocks)
+    Ok(answer)
 }
 
 #[derive(Deserialize)]
@@ -211,6 +228,129 @@ fn finish(answer: &str, blocks: &[&Block]) -> Result<Vec<(String, String)>> {
         .collect())
 }
 
+/// Whether a word could be Vietnamese, going by how its syllables are built.
+fn is_vietnamese(word: &str) -> bool {
+    static SYLLABLE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new("^(b|c|ch|d|đ|g|gh|gi|h|k|kh|l|m|n|ng|ngh|nh|p|ph|qu|r|s|t|th|tr|v|x)?[aăâeêioôơuưy]{1,3}(c|ch|m|n|ng|nh|p|t)?$").unwrap()
+    });
+    let mut tone = false;
+    // Take the tone marks off, but keep the letters â, ă, ê, ô, ơ and ư.
+    let word = word.to_lowercase();
+    let plain = word.nfd().filter(|c| {
+        let is_tone = "\u{300}\u{301}\u{303}\u{309}\u{323}".contains(*c);
+        tone |= is_tone;
+        !is_tone
+    });
+    let plain: String = plain.collect::<String>().nfc().collect();
+    // Syllables that end in c, ch, p or t always have a tone mark.
+    SYLLABLE.is_match(&plain) && (tone || !plain.ends_with(['c', 'h', 'p', 't']) || plain.ends_with("nh"))
+}
+
+/// The English that is still in a translation, such as THE TYPE. Names are among it.
+fn left_over(english: &str, vietnamese: &str, known: &str) -> Vec<String> {
+    static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{L}[\p{L}'’]*").unwrap());
+    let plain = |word: &str| word.to_lowercase().replace('’', "'").trim_end_matches('\'').to_string();
+    let words = |text: &str| -> Vec<String> { WORD.find_iter(text).map(|w| plain(w.as_str())).collect() };
+    let (source, known) = (words(english), words(known));
+    let new: Vec<_> = WORD.find_iter(vietnamese).map(|w| (plain(w.as_str()), w.range())).collect();
+    let same = |word: &str| word.chars().count() > 1 && source.iter().any(|s| s == word) && !known.iter().any(|k| k == word);
+    let mut found: Vec<String> = vec![];
+    let mut k = 0;
+    while k < new.len() {
+        // Neighbors belong together: "the" alone could be Vietnamese, but not next to "type".
+        let mut end = k;
+        while end < new.len()
+            && same(&new[end].0)
+            && (end == k || vietnamese[new[end - 1].1.end..new[end].1.start].trim().is_empty())
+        {
+            end += 1;
+        }
+        if end > k && (new[k..end].iter().any(|w| !is_vietnamese(&w.0)) || (end - k) * 2 > new.len()) {
+            let text = vietnamese[new[k].1.start..new[end - 1].1.end].to_string();
+            if !found.contains(&text) {
+                found.push(text);
+            }
+        }
+        k = end.max(k + 1);
+    }
+    found
+}
+
+#[derive(Deserialize)]
+struct Second {
+    words: Vec<Word>,
+}
+#[derive(Deserialize)]
+struct Word {
+    kind: String,
+    vietnamese: String,
+}
+
+/// Has the English words that were left in the lines translated.
+fn no_english(
+    settings: &Settings, blocks: &[&Block], learned: &[Edit], said: &mut [(String, String)], stop: &AtomicBool,
+) -> Result<()> {
+    // Words that the user keeps are fine.
+    let known = learned.iter().map(|e| e.vietnamese.as_str()).chain([settings.notes.as_str()]).collect::<Vec<_>>().join(" ");
+    let mut left: Vec<(String, usize)> = vec![];
+    for (i, (block, line)) in blocks.iter().zip(said.iter()).enumerate() {
+        for text in left_over(&block.text, &line.0, &known) {
+            if !left.iter().any(|l| l.0 == text) {
+                left.push((text, i));
+            }
+        }
+    }
+    if left.is_empty() {
+        return Ok(());
+    }
+    // Shown the whole line, small models copy it with the English still in it. A blank they do fill.
+    let mut question = String::from(
+        "Some words in a Vietnamese comic were left in English. For each one write meaning (explain it in five or \
+         more other English words, like a dictionary), kind (name: a person or place is called that; sound: a \
+         noise, often alone in its line; word: everything else, also in a title), then vietnamese: only the \
+         Vietnamese words that go in the blank ___, so that the line reads naturally. Spell sounds the Vietnamese \
+         way. Keep names as they are.\n",
+    );
+    for (n, (text, i)) in left.iter().enumerate() {
+        let line = said[*i].0.replace(text.as_str(), "___");
+        // Without this, a lone "quack" became a bad doctor.
+        let alone = if line.chars().any(char::is_alphabetic) { "" } else { " (all that is heard: an animal, a noise or a cry)" };
+        question += &format!("\n{}. {}{alone}\nEnglish line: {}\nVietnamese line: {line}\n", n + 1, text.to_lowercase(), blocks[*i].text);
+    }
+    let (count, text) = (left.len(), json!({"type": "string"}));
+    let format = json!({
+        "type": "object", "required": ["words"],
+        "properties": {"words": {
+            "type": "array", "minItems": count, "maxItems": count,
+            "items": {
+                "type": "object", "required": ["meaning", "kind", "vietnamese"],
+                "properties": {
+                    "meaning": text, "kind": {"type": "string", "enum": ["name", "sound", "word"]}, "vietnamese": text}}}}});
+    let answer: Second = serde_json::from_str(&chat(settings, question, format, 0.0, stop, |_| {})?)?;
+    for ((text, _), word) in left.iter().zip(answer.words) {
+        for (block, line) in blocks.iter().zip(said.iter_mut()) {
+            if let Some(new) = fill(&block.text, &line.0, text, &word) {
+                line.0 = new;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The line with its English `text` replaced, if the new words are usable.
+fn fill(english: &str, line: &str, text: &str, word: &Word) -> Option<String> {
+    // Names have a capital letter; in lines of only capitals the model has to know.
+    let small = english.contains(&text.to_lowercase());
+    let new = word.vietnamese.trim().trim_matches(['.', '!', '?', '"', '_']).trim().to_uppercase();
+    let long = new.chars().count() > text.chars().count() * 3 + 12;
+    if (word.kind == "name" && !small) || new.is_empty() || long || !left_over(english, &new, "").is_empty() {
+        return None;
+    }
+    let whole = Regex::new(&format!(r"(^|[^\p{{L}}]){}($|[^\p{{L}}])", regex::escape(text))).ok()?;
+    let filled = whole.replace_all(line, |c: &regex::Captures| format!("{}{new}{}", &c[1], &c[2])).into_owned();
+    (filled != line).then_some(filled)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -232,6 +372,62 @@ mod tests {
         assert_eq!(finish(&page(5), &[&block; 5]).unwrap()[0].1, "speech");
         assert!(finish(&page(2), &[&block]).is_err());
         assert!(finish("{\"transl", &[&block]).is_err());
+    }
+
+    #[test]
+    fn leftover_english_is_found() {
+        assert_eq!(left_over("The Potion Contest!", "CUỘC THI POTION!", ""), ["POTION"]);
+        assert_eq!(left_over("Not the type to wear hats", "KHÔNG PHẢI THE TYPE ĐỘI MŨ", ""), ["THE TYPE"]);
+        assert_eq!(left_over("Look out!", "LOOK OUT!", ""), ["LOOK OUT"]);
+        assert_eq!(left_over("I see Komona", "TỚ THẤY KOMONA", ""), ["KOMONA"]);
+        assert!(left_over("I see Komona", "TỚ THẤY KOMONA", "Komona is a town").is_empty());
+        assert!(left_over("Can you hang on to me?", "CẬU TO GAN THẾ, ĐỢI TỚ NHÉ", "").is_empty());
+        for word in ["nghiêng", "được", "khuya", "quyển", "uống", "giếng", "thích", "anh", "ai", "yêu", "tuyệt", "xoong"] {
+            assert!(is_vietnamese(word), "{word}");
+        }
+        for word in ["hat", "it", "type", "look", "wear", "contest", "quack", "back"] {
+            assert!(!is_vietnamese(word), "{word}");
+        }
+    }
+
+    #[test]
+    fn blanks_are_filled_and_names_stay() {
+        let word = |kind: &str, new: &str| Word { kind: kind.into(), vietnamese: new.into() };
+        let potion = |w: &Word| fill("The Potion Contest!", "CUỘC THI POTION!", "POTION", w);
+        assert_eq!(potion(&word("word", "thuốc.")).unwrap(), "CUỘC THI THUỐC!");
+        assert_eq!(potion(&word("name", "thuốc")), None);
+        assert_eq!(potion(&word("word", "POTION")), None);
+        assert_eq!(potion(&word("word", "")), None);
+        // Small letters can't be a name.
+        assert_eq!(fill("our guild is", "GUILD CỦA TỚ", "GUILD", &word("name", "hội")).unwrap(), "HỘI CỦA TỚ");
+        // Only whole words.
+        assert_eq!(fill("Pot", "POTION", "POT", &word("word", "nồi")), None);
+    }
+
+    /// Needs Ollama: cargo test --lib heretic -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn heretic_fills_blanks() {
+        let lines = [
+            ("...and why can I see Komona through the window?", "...VÀ TẠI SAO TỚ LẠI THẤY KOMONA QUA CỬA SỔ?"),
+            ("The Potion Contest!", "CUỘC THI POTION!"),
+            ("NOT REALLY THE TYPE TO WEAR HATS.", "KHÔNG PHẢI THE TYPE ĐỘI MŨ."),
+            ("quacK?", "QUACK?"),
+            ("LOOK OUT!", "LOOK OUT!"),
+            ("CRASH!", "CRASH!"),
+            ("Wait!", "WAIT!"),
+            ("Woof woof!", "WOOF WOOF!"),
+            ("The guild master sent us to Rivertown.", "CHỦ GUILD GỬI BỌN TỚ ĐẾN RIVERTOWN."),
+        ];
+        let blocks = lines.map(|l| Block { text: l.0.into(), ..Block::default() });
+        let mut said = lines.map(|l| (l.1.to_string(), "speech".to_string()));
+        let all: Vec<&Block> = blocks.iter().collect();
+        no_english(&Settings::default(), &all, &[], &mut said, &AtomicBool::new(false)).unwrap();
+        for line in &said {
+            println!("{}", line.0);
+        }
+        assert!(said[0].0.contains("KOMONA") && said[8].0.contains("RIVERTOWN"));
+        assert!(!said[1].0.contains("POTION") && !said[2].0.contains("TYPE") && !said[4].0.contains("LOOK"));
     }
 
     #[test]

@@ -1,7 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Manga Translator",
-  "version": "2.1.0",
   "identifier": "local.mangatranslator",
   "build": { "frontendDist": "ui" },
   "app": {

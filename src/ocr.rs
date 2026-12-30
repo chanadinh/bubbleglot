@@ -3,13 +3,15 @@ use crate::page::Rect;
 use anyhow::{Result, anyhow};
 use image::RgbaImage;
 
+#[derive(Clone)]
 pub struct Line {
     pub text: String,
     pub area: Rect,
 }
 
+/// `exact` reads letter by letter, without guessing words; it finds lines that are missed otherwise.
 #[cfg(target_os = "macos")]
-pub fn lines(p: &RgbaImage, language: &str) -> Result<Vec<Line>> {
+pub fn lines(p: &RgbaImage, language: &str, exact: bool) -> Result<Vec<Line>> {
     use objc2::{AnyThread, rc::autoreleasepool};
     use objc2_foundation::{NSArray, NSData, NSDictionary, NSString};
     use objc2_vision::{VNImageRequestHandler, VNRecognizeTextRequest, VNRequestTextRecognitionLevel};
@@ -21,6 +23,7 @@ pub fn lines(p: &RgbaImage, language: &str) -> Result<Vec<Line>> {
         let request = VNRecognizeTextRequest::new();
         request.setRecognitionLevel(VNRequestTextRecognitionLevel::Accurate);
         request.setRecognitionLanguages(&NSArray::from_retained_slice(&[NSString::from_str(language)]));
+        request.setUsesLanguageCorrection(!exact);
         let data = NSData::with_bytes(png.get_ref());
         let options = NSDictionary::new();
         let handler = VNImageRequestHandler::initWithData_options(VNImageRequestHandler::alloc(), &data, &options);
@@ -36,7 +39,7 @@ pub fn lines(p: &RgbaImage, language: &str) -> Result<Vec<Line>> {
             // SAFETY: plain getter.
             let b = unsafe { found.boundingBox() };
             lines.push(Line {
-                text: best.string().to_string(),
+                text: latin(&best.string().to_string()),
                 area: Rect {
                     x: b.origin.x * w,
                     y: (1.0 - b.origin.y - b.size.height) * h,
@@ -50,7 +53,7 @@ pub fn lines(p: &RgbaImage, language: &str) -> Result<Vec<Line>> {
 }
 
 #[cfg(windows)]
-pub fn lines(p: &RgbaImage, language: &str) -> Result<Vec<Line>> {
+pub fn lines(p: &RgbaImage, language: &str, _exact: bool) -> Result<Vec<Line>> {
     use windows::{
         Globalization::Language,
         Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap},
@@ -97,8 +100,16 @@ pub fn lines(p: &RgbaImage, language: &str) -> Result<Vec<Line>> {
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
-pub fn lines(_: &RgbaImage, _: &str) -> Result<Vec<Line>> {
+pub fn lines(_: &RgbaImage, _: &str, _: bool) -> Result<Vec<Line>> {
     Err(anyhow!("reading text works only on macOS and Windows"))
+}
+
+/// Capitals such as THE TYPE can come back as Cyrillic letters that look the same.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn latin(text: &str) -> String {
+    const SAME: [(&str, &str); 2] = [("АВЕЅІЈКМНОРСТУХ", "ABESIJKMHOPCTYX"), ("аеѕіјорсух", "aesijopcyx")];
+    let swap = |c: char| SAME.iter().find_map(|(from, to)| from.chars().zip(to.chars()).find(|p| p.0 == c)).map_or(c, |p| p.1);
+    text.chars().map(swap).collect()
 }
 
 /// Windows can join two bubbles that sit side by side; a wide gap separates them.
@@ -120,6 +131,12 @@ fn split(words: Vec<Line>) -> Vec<Line> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lookalike_letters_become_latin() {
+        assert_eq!(latin("ТНЕ ТУРЕ"), "THE TYPE");
+        assert_eq!(latin("Đừng thế!"), "Đừng thế!");
+    }
 
     #[test]
     fn side_by_side_bubbles_are_separated() {

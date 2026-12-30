@@ -4,6 +4,7 @@ const $ = (id) => document.getElementById(id);
 const moods = ["speech", "narration", "thought", "shout", "angry", "whisper", "nervous", "happy", "scary"];
 
 let pages = [], current = -1, bubbles = [], chosen = -1;
+let ticked = new Set(), lastTick = 0;
 let busy = "", settings = {}, version = 0, failures = [];
 
 const canStop = () => busy === "translate" || busy === "flux";
@@ -13,15 +14,26 @@ function show() {
   const page = pages[current];
   $("empty").hidden = pages.length > 0;
   $("view").hidden = $("side").hidden = !page;
-  $("go").textContent = canStop() ? "Stop" : "Translate";
-  $("go").disabled = busy ? !canStop() : !pages.some((p) => !p.done || (settings.flux && p.art));
+  choices();
   $("again").disabled = !!busy || !page?.done;
   $("reveal").disabled = !page?.done;
   for (const id of ["choose", "choose-first", "learn-text"]) $(id).disabled = !!busy;
   $("learn-pages").disabled = !!busy || !pages.length;
   $("forget").disabled = !!busy || $("count").textContent === "0";
-  $("bar").hidden = !busy;
+  $("restart").disabled = !!busy;
   $("pages").replaceChildren(...pages.map((p, i) => {
+    const line = document.createElement("div"), tick = document.createElement("input");
+    tick.type = "checkbox";
+    tick.checked = ticked.has(i);
+    tick.disabled = !!busy;
+    tick.setAttribute("aria-label", `Select ${p.name}`);
+    tick.onclick = (e) => {
+      // With Shift, everything since the last tick follows.
+      const [from, to] = e.shiftKey ? [Math.min(lastTick, i), Math.max(lastTick, i)] : [i, i];
+      for (let n = from; n <= to; n += 1) tick.checked ? ticked.add(n) : ticked.delete(n);
+      lastTick = i;
+      e.shiftKey ? show() : choices();
+    };
     const row = document.createElement("button");
     const mark = document.createElement("span"), name = document.createElement("span");
     mark.className = "mark";
@@ -32,12 +44,77 @@ function show() {
     row.setAttribute("aria-label", `${p.name}, ${p.done ? "translated" : "not translated"}`);
     row.append(mark, name);
     row.onclick = () => select(i);
-    return row;
+    line.append(tick, row);
+    return line;
   }));
   const block = bubbles[chosen];
   $("editor").hidden = !block;
   $("hint").hidden = !!block;
   changed();
+}
+
+/** The parts that depend on which pages are ticked. */
+function choices() {
+  const count = ticked.size;
+  $("go").textContent = canStop() ? "Stop" : count ? `Translate ${count} Page${count > 1 ? "s" : ""}` : "Translate";
+  $("go").disabled = busy ? !canStop() : !count && !pages.some((p) => !p.done || (settings.flux && p.art));
+  $("go").title = count || canStop() ? "" : "Translates every page that is not done yet";
+  $("all-row").hidden = !pages.length;
+  $("all").checked = count > 0 && count === pages.length;
+  $("all").indeterminate = count > 0 && count < pages.length;
+  $("all").disabled = !!busy;
+  $("all-text").textContent = count ? `${count} selected` : "Select all";
+}
+$("all").onclick = () => {
+  ticked = new Set($("all").checked ? pages.keys() : []);
+  show();
+};
+
+/** The bar at the bottom, with an estimate of the time left. Work is counted in units, such as pages. */
+const bar = {
+  /** `kind` remembers how long a unit took last time; `usual` is a first guess in seconds. */
+  start(kind, usual) {
+    this.stop();
+    Object.assign(this, { kind, begun: Date.now(), first: null, end: undefined, rate: +localStorage.getItem(`seconds-${kind}`) || usual });
+    this.timer = setInterval(() => this.draw(), 1000);
+  },
+  /** `step` is how much the next report will add, so that the bar can move in between. */
+  set(text, done, total, step, then = "") {
+    const now = Date.now();
+    this.first ??= done;
+    const seconds = (now - this.begun) / 1000, made = done - this.first;
+    if (made > 0 && seconds > 5) {
+      // The more is done, the more the real speed counts.
+      const sure = Math.min(1, made / Math.min(2, total));
+      this.pace = sure * (seconds / made) + (1 - sure) * this.rate;
+    } else this.pace = this.rate;
+    Object.assign(this, { text, done, total, step, then, at: now });
+    this.draw();
+  },
+  draw() {
+    if (stopped || !this.total) return;
+    const since = (Date.now() - this.at) / 1000;
+    const done = Math.min(this.total, this.done + Math.min(this.step * 0.95, since / this.pace));
+    $("bar").hidden = false;
+    $("bar").value = done / this.total;
+    // Small corrections only make the time jump up and down.
+    const left = (this.total - done) * this.pace, now = Date.now() / 1000;
+    if (this.end === undefined || Math.abs(now + left - this.end) > 5 + left * 0.15) this.end = now + left;
+    status(`${this.text} · ${timeLeft(this.end - now)}${this.then}`);
+  },
+  stop() {
+    clearInterval(this.timer);
+    if (this.kind && this.done - this.first >= 0.5) localStorage.setItem(`seconds-${this.kind}`, this.pace);
+    Object.assign(this, { kind: "", total: 0 });
+    $("bar").hidden = true;
+  },
+};
+function timeLeft(seconds) {
+  if (seconds < 10) return "a few seconds left";
+  if (seconds < 50) return `about ${Math.ceil(seconds / 10) * 10} seconds left`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `about ${Math.max(1, minutes)} min left`;
+  return `about ${Math.floor(minutes / 60)} h ${minutes % 60} min left`;
 }
 
 function changed() {
@@ -115,6 +192,7 @@ async function job(kind, text, work) {
     tell("Something went wrong", error);
   } finally {
     busy = "";
+    bar.stop();
     show();
   }
 }
@@ -124,6 +202,7 @@ async function open(path) {
   const folder = await job("open", "Opening…", () => invoke("open_folder", { path }));
   if (!folder) return;
   pages = folder.pages;
+  ticked.clear();
   $("name").textContent = folder.name;
   status(`${pages.length} pages, ${pages.filter((p) => p.done).length} translated`);
   await select(0);
@@ -133,11 +212,12 @@ async function pickFolder() {
   open(await invoke("pick_folder", { title: "Choose a folder of English pages" }));
 }
 
-let stopped = false;
+let fluxSize = 0, stopped = false, painted = { pages: 0, patches: 0 };
 async function translate(only = null) {
   failures = [];
   stopped = false;
   await job("translate", "Starting…", async () => {
+    painted = { pages: 0, patches: 0 };
     await invoke("translate", { only });
     status(stopped ? "Stopped. Press Translate to continue." : `${pages.filter((p) => p.done).length} of ${pages.length} pages translated`);
   });
@@ -145,14 +225,22 @@ async function translate(only = null) {
 }
 
 $("go").onclick = () => {
-  if (!canStop()) return translate();
+  if (!canStop()) return translateChosen();
   stopped = true;
+  bar.stop();
   status("Stopping…");
   invoke("stop");
 };
+async function translateChosen() {
+  if (!ticked.size) return translate();
+  const only = [...ticked].sort((a, b) => a - b), again = only.filter((i) => pages[i].done).length;
+  const what = again === 1 ? "One of these pages is" : `${again} of these pages are`;
+  if (again && !(await ask("Translate again?", `${what} already translated. This replaces the changes you made there.`, "Translate Again"))) return;
+  await translate(only);
+}
 $("again").onclick = async () => {
   const page = current;
-  if (await ask("Translate this page again?", "This replaces the changes you made to its bubbles.", "Translate Again")) translate(page);
+  if (await ask("Translate this page again?", "This replaces the changes you made to its bubbles.", "Translate Again")) translate([page]);
 };
 $("choose").onclick = $("choose-first").onclick = pickFolder;
 $("reveal").onclick = () => invoke("reveal", { index: current }).catch((e) => tell("Something went wrong", e));
@@ -193,7 +281,7 @@ function keepSettings() {
   settings = {
     ...settings, model: $("model").value || settings.model, notes: $("notes").value,
     address: $("address").value.trim() || "http://127.0.0.1:11434", leftToRight: $("direction").value === "ltr",
-    outside: $("outside").checked, flux: $("flux").checked,
+    outside: $("outside").checked, flux: $("flux").checked, updates: $("updates").checked,
   };
   return invoke("save_settings", { settings }).catch((e) => tell("Could not save the options", e));
 }
@@ -202,6 +290,7 @@ $("open-options").onclick = () => {
   $("address").value = settings.address;
   $("outside").checked = settings.outside;
   $("flux").checked = settings.flux;
+  $("updates").checked = settings.updates;
   $("direction").value = settings.leftToRight ? "ltr" : "rtl";
   count();
   findModels();
@@ -213,6 +302,7 @@ $("options").addEventListener("close", async () => { await keepSettings(); show(
 $("flux").onchange = async () => {
   const size = $("flux").checked && (await invoke("flux_missing"));
   if (!size) return;
+  fluxSize = size;
   if (busy || !(await ask("Download FLUX?", `It is ${size.toFixed(1)} GB, needed once. You can stop and go on later.`, "Download"))) {
     $("flux").checked = false;
     return;
@@ -244,21 +334,67 @@ $("forget").onclick = async () => {
   count();
 };
 
-listen("progress", ({ payload: { index, line, lines, painting } }) => {
+listen("progress", ({ payload: { painting, index, place, count, done, total, step, steps } }) => {
   if (stopped) return;
-  if (painting) return status(`Redrawing the art on ${pages[index].name}…`);
-  status(`Translating ${pages[index].name}` + (lines ? `: line ${Math.min(line + 1, lines)} of ${lines}` : "…"));
+  const name = pages[index].name, of = count > 1 ? ` (page ${place + 1} of ${count})` : "";
+  const kind = painting ? "flux" : "translate";
+  if (bar.kind !== kind) bar.start(kind, painting ? 120 : 110);
+  if (!painting) {
+    // Reading comes before the first line, and drawing after the last one.
+    const part = total ? 0.1 + (0.85 * done) / total : 0;
+    const line = total ? `: line ${Math.min(done + 1, total)} of ${total}` : "";
+    return bar.set(`Translating ${name}${of}${line}`, place + part, count, total ? 0.85 / total : 0.1, settings.flux ? ", then FLUX" : "");
+  }
+  if (done === 0 && step === 0) {
+    painted.pages += 1;
+    painted.patches += total;
+  }
+  // The pages to come probably have as many patches as those before.
+  const before = painted.patches - total, all = painted.patches + ((count - place - 1) * painted.patches) / painted.pages;
+  // Loading the model and finishing the picture take about as long as a step together.
+  const part = step ? 0.12 + (0.8 * step) / steps : 0;
+  const text = `Redrawing the art on ${name}${of}: ${total > 1 ? `patch ${done + 1} of ${total}, ` : ""}step ${Math.min(step + 1, steps)} of ${steps}`;
+  bar.set(text, before + done + part, all, step === steps ? 0.08 : 0.12 + 0.8 / steps);
 });
 listen("download", ({ payload }) => {
-  if (!stopped) status(`Downloading FLUX: ${payload.toFixed(1)} GB`);
+  if (stopped) return;
+  if (bar.kind !== "download") bar.start("download", 60);
+  bar.set(`Downloading FLUX: ${payload.toFixed(1)} of ${fluxSize.toFixed(1)} GB`, payload, fluxSize, 0);
 });
 listen("page-done", ({ payload: { index, error, art } }) => {
   if (error) failures.push(`${pages[index].name}: ${error}`);
-  else [pages[index].done, pages[index].art] = [true, art];
+  else {
+    [pages[index].done, pages[index].art] = [true, art];
+    ticked.delete(index);
+  }
   if (index === current) select(index);
   else show();
 });
 listen("dropped", ({ payload }) => open(payload));
 
-invoke("settings").then((s) => { settings = s; });
+/** Gets a new version ready; it takes over when the app closes. */
+async function findUpdate() {
+  const found = await invoke("find_update");
+  if (found) {
+    $("restart").textContent = `Restart to Update to ${found}`;
+    $("restart").hidden = false;
+  }
+  return found;
+}
+$("restart").onclick = () => invoke("restart");
+$("find-update").onclick = async () => {
+  $("find-update").disabled = true;
+  $("update-status").textContent = "Checking…";
+  try {
+    const found = await findUpdate();
+    $("update-status").textContent = found ? `Version ${found} is ready. It takes over when you close the app.` : "You have the newest version.";
+  } catch (error) { $("update-status").textContent = error; }
+  $("find-update").disabled = false;
+};
+
+invoke("version").then((v) => { $("version").textContent = v; });
+invoke("settings").then((s) => {
+  settings = s;
+  if (s.updates) findUpdate().catch(() => {}); // no connection is not worth a message here
+});
 count();

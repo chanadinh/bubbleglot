@@ -18,6 +18,10 @@ Language & region > Add a language > English (United States).
 To have FLUX redraw the art behind text outside the bubbles, turn it on in
 Options. The app downloads it once (5 GB). It needs a graphics card with Vulkan.
 
+The app updates itself only when it was installed with the setup program, and
+while the project on GitHub is private, only on a PC where GitHub CLI
+(https://cli.github.com) is installed and signed in with: gh auth login
+
 Comic fonts: put them in a folder called "fonts" next to the app. Without them
 the app uses a plain Windows font.
 manga.exe is the same tool for the command line.

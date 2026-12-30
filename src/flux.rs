@@ -1,16 +1,15 @@
 //! Has FLUX redraw the art behind removed text, a patch at a time. Only the
 //! pixels where letters were are taken from its picture.
-use crate::repair;
+use crate::{
+    repair,
+    tools::{checksum, command, length, system, wait},
+};
 use anyhow::{Context, Result, bail, ensure};
 use image::{Rgba, RgbaImage, imageops};
-use sha2::{Digest, Sha256};
 use std::{
-    ffi::OsStr,
-    io::Read,
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
-    sync::atomic::{AtomicBool, Ordering},
-    time::Duration,
+    process::Stdio,
+    sync::atomic::AtomicBool,
 };
 
 const PROMPT: &str = "Remove all the bright magenta marks from this comic panel. \
@@ -19,8 +18,10 @@ There is no magenta and no lettering left. Speech bubbles stay where they are, e
 /// FLUX tends to copy letters that it can still see, so it gets marks in their place.
 const MARK: Rgba<u8> = Rgba([255, 0, 255, 255]);
 
-/// Draws one patch without its letters.
-pub type Painter<'a> = dyn FnMut(&RgbaImage) -> Result<RgbaImage> + 'a;
+/// Draws one patch without its letters. Also gets its number, from 0, and how many there are.
+pub type Painter<'a> = dyn FnMut(&RgbaImage, usize, usize) -> Result<RgbaImage> + 'a;
+/// FLUX draws each patch in this many steps.
+pub const STEPS: usize = 4;
 
 /// One file to download. The addresses name exact versions, and the checksums prove them.
 struct Part {
@@ -71,54 +72,6 @@ const PROGRAM: &str = if cfg!(windows) { "sd-cli.exe" } else { "sd-cli" };
 /// FLUX.2 klein, run by stable-diffusion.cpp, in the app's own folder.
 pub struct Model {
     folder: PathBuf,
-}
-
-/// A program that comes with the system, without a console window on Windows.
-fn command(program: impl AsRef<OsStr>) -> Command {
-    let mut command = Command::new(program);
-    command.stdin(Stdio::null());
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
-    command
-}
-
-fn system(name: &str) -> PathBuf {
-    match std::env::var_os("SystemRoot") {
-        Some(windows) if cfg!(windows) => Path::new(&windows).join("System32").join(format!("{name}.exe")),
-        _ => Path::new("/usr/bin").join(name),
-    }
-}
-
-/// Waits for a program, and ends it when the user presses Stop.
-fn wait(mut child: Child, stop: &AtomicBool, mut each: impl FnMut()) -> Result<bool> {
-    loop {
-        if let Some(status) = child.try_wait()? {
-            return Ok(status.success());
-        }
-        if stop.load(Ordering::SeqCst) {
-            let _ = child.kill();
-            let _ = child.wait();
-            bail!("stopped");
-        }
-        each();
-        std::thread::sleep(Duration::from_millis(200));
-    }
-}
-
-fn checksum(file: &Path) -> Result<String> {
-    let mut hash = Sha256::new();
-    let mut file = std::fs::File::open(file)?;
-    let mut piece = vec![0; 1 << 20];
-    loop {
-        match file.read(&mut piece)? {
-            0 => return Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect()),
-            n => hash.update(&piece[..n]),
-        }
-    }
-}
-
-fn length(file: &Path) -> u64 {
-    file.metadata().map_or(0, |m| m.len())
 }
 
 impl Default for Model {
@@ -174,7 +127,8 @@ impl Model {
     }
 
     /// Draws one patch without its letters.
-    pub fn draw(&self, patch: &RgbaImage, stop: &AtomicBool) -> Result<RgbaImage> {
+    /// `progress` gets the number of steps done.
+    pub fn draw(&self, patch: &RgbaImage, stop: &AtomicBool, mut progress: impl FnMut(usize)) -> Result<RgbaImage> {
         // Short names inside its own folder: the engine may not cope with every letter in a path.
         let (before, after, log) = (self.folder.join("before.png"), self.folder.join("after.png"), self.folder.join("log.txt"));
         let _ = std::fs::remove_file(&after);
@@ -184,13 +138,20 @@ impl Model {
             .current_dir(&self.folder)
             .args(["--diffusion-model", PARTS[3].file, "--llm", PARTS[2].file, "--vae", PARTS[1].file])
             .args(["-r", "before.png", "-o", "after.png", "-p", PROMPT])
-            .args(["--steps", "4", "--cfg-scale", "1", "--sampling-method", "euler", "--seed", "7", "--mmap"])
+            .args(["--steps", &STEPS.to_string(), "--cfg-scale", "1", "--sampling-method", "euler", "--seed", "7", "--mmap"])
             .args(["-W", &patch.width().to_string(), "-H", &patch.height().to_string()])
             .stdout(output.try_clone()?)
             .stderr(output)
             .spawn()
             .context("FLUX did not start")?;
-        let done = wait(child, stop, || ())?;
+        let mut last = 0;
+        let done = wait(child, stop, || {
+            let step = steps(&std::fs::read(&log).unwrap_or_default());
+            if step > last {
+                last = step;
+                progress(step);
+            }
+        })?;
         let drawn = image::open(&after);
         let _ = (std::fs::remove_file(&before), std::fs::remove_file(&after));
         match drawn {
@@ -198,6 +159,13 @@ impl Model {
             _ => bail!("FLUX could not draw. Details are in {}", log.display()),
         }
     }
+}
+
+/// How many steps the engine's messages say are done.
+fn steps(log: &[u8]) -> usize {
+    let log = String::from_utf8_lossy(log);
+    let Some((_, drawing)) = log.split_once("sampling started") else { return 0 };
+    (1..=STEPS).rev().find(|n| drawing.contains(&format!("| {n}/{STEPS} - "))).unwrap_or(0)
 }
 
 fn png(p: &RgbaImage) -> Result<Vec<u8>> {
@@ -278,12 +246,14 @@ pub fn redraw(
     let gray = is_gray(page);
     let mut marked = page.clone();
     marked.pixels_mut().zip(hole).filter(|(_, hole)| **hole).for_each(|(c, _)| *c = MARK);
-    for place in repair::places(hole, w as usize, h as usize) {
+    let places = repair::places(hole, w as usize, h as usize);
+    let count = places.len();
+    for (number, place) in places.into_iter().enumerate() {
         let part = patch(&place, w, h);
         let old = imageops::crop_imm(page, part.x, part.y, part.w, part.h).to_image();
         let sent = imageops::crop_imm(&marked, part.x, part.y, part.w, part.h).to_image();
         let sent = imageops::resize(&sent, part.wide, part.high, imageops::FilterType::CatmullRom);
-        let new = imageops::resize(&painter(&sent)?, part.w, part.h, imageops::FilterType::Triangle);
+        let new = imageops::resize(&painter(&sent, number, count)?, part.w, part.h, imageops::FilterType::Triangle);
         let cut = |all: &[bool]| -> Vec<bool> {
             (0..part.w * part.h).map(|i| all[((part.y + i / part.w) * w + part.x + i % part.w) as usize]).collect()
         };
@@ -386,6 +356,13 @@ fn soften(values: &[f32], w: i32, h: i32, reach: i32) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn steps_are_read_from_the_log() {
+        let log = "|####| 108/108 - 320MB/s\n[I] sampling started: method=euler, steps=4\n | 2/149 - 0.00MB/s\r";
+        assert_eq!(steps(log.as_bytes()), 0);
+        assert_eq!(steps(format!("{log}  |=====>  | 1/4 -  22.89s/it\r |====>| 2/4 -  30.5s/it").as_bytes()), 2);
+    }
 
     #[test]
     fn leftover_marks_are_noticed() {

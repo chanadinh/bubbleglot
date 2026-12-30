@@ -12,8 +12,6 @@ fit each bubble or box. Your originals are never changed. For Mac (Apple silicon
 3. The first time you open it, macOS says it could not verify the app, because it is not checked by
    Apple. Click Done, open System Settings > Privacy & Security and click Open Anyway.
 
-To update, quit the app and do steps 1 and 2 again.
-
 To avoid that warning, get the same installer from Terminal instead. It needs
 [Homebrew](https://brew.sh), then the first time `brew install gh` and `gh auth login`:
 
@@ -30,8 +28,17 @@ While this repository is private, only GitHub accounts that can see it can downl
    administrator password.
 2. The app is not signed, so if Windows warns you, choose More info, then Run anyway.
 
-Run a newer setup to update. Remove the app in Settings > Apps. If you would rather not install it, the
-zip holds the same app. The window has not been tested on a real PC yet.
+Remove the app in Settings > Apps. If you would rather not install it, the
+zip holds the same app, without automatic updates. The window has not been tested on a real PC yet.
+
+## Updates
+
+The app looks for a new version when it opens, downloads it and checks it. It takes over when you close the
+app, or right away with the Restart to Update button. Turn this off in Options, where you can also check by
+hand. The Mac app has to be in a folder such as Applications, not in the opened installer.
+
+While this repository is private, updates need [GitHub CLI](https://cli.github.com) on that computer, signed
+in once with `gh auth login` as someone who can see the repository.
 
 ## Use it
 
@@ -42,7 +49,8 @@ zip holds the same app. The window has not been tested on a real PC yet.
    ollama cp hf.co/llmfan46/Qwen3.5-9B-Ultra-Uncensored-Heretic-GGUF:Q4_K_M heretic
    ```
 2. Open the app and drop in a folder of PNG, JPG or WebP pages.
-3. Press Translate. Pages are saved in a folder next to yours, ending in `-translate`.
+3. Press Translate to do every page that is not done yet, or tick the pages you want first. Hold Shift to
+   tick several at once. The bar at the bottom shows about how long it will take. Pages are saved in a folder next to yours, ending in `-translate`.
 4. Click a bubble to change its words or mood. The app remembers your corrections for later pages.
 
 Text on artwork, outside the bubbles, is translated too, unless you turn that off in Options. The old

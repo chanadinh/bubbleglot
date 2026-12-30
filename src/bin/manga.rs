@@ -62,7 +62,9 @@ fn main() -> Result<()> {
             model::unload(&settings);
             for page in folder::open(&std::path::absolute(folder)?)? {
                 if only.as_ref().map_or(page.needs_art(), |name| *name == page.name()) {
-                    folder::paint(&page, &model, &styles, &AtomicBool::new(false))?;
+                    folder::paint(&page, &model, &styles, &AtomicBool::new(false), |patch, patches, step| {
+                        println!("{}: patch {} of {patches}, step {step} of {}", page.name(), patch + 1, flux::STEPS);
+                    })?;
                     println!("{} done", page.name());
                 }
             }

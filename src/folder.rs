@@ -115,8 +115,14 @@ pub fn translate(
 }
 
 /// Has FLUX redraw the art behind the text of a finished page.
-pub fn paint(page: &Page, model: &flux::Model, styles: &Styles, stop: &AtomicBool) -> Result<()> {
-    let mut painter = |patch: &image::RgbaImage| model.draw(patch, stop);
+/// `progress` gets the patch, how many patches there are, and the steps done.
+pub fn paint(
+    page: &Page, model: &flux::Model, styles: &Styles, stop: &AtomicBool, mut progress: impl FnMut(usize, usize, usize),
+) -> Result<()> {
+    let mut painter = |patch: &image::RgbaImage, number, count| {
+        progress(number, count, 0);
+        model.draw(patch, stop, |step| progress(number, count, step))
+    };
     letter::write(&page.source, &page.blocks()?, &page.result, styles, Some(&mut painter))?;
     Ok(())
 }

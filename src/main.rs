@@ -7,6 +7,7 @@ use manga::{
     letter,
     model::{self, Settings},
     page::{Block, Draft},
+    update::{self, Ready},
 };
 use serde::Serialize;
 use std::{
@@ -16,7 +17,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-use tauri::{AppHandle, DragDropEvent, Emitter, Manager, State, WindowEvent, http};
+use tauri::{AppHandle, DragDropEvent, Emitter, Manager, RunEvent, State, WindowEvent, http};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 
 #[derive(Default)]
@@ -31,6 +32,9 @@ struct App {
     /// One job at a time: translating, redrawing or learning.
     busy: AtomicBool,
     stop: AtomicBool,
+    /// A new version that takes over when the app closes.
+    update: Mutex<Option<Ready>>,
+    restart: AtomicBool,
 }
 
 /// Marks the app as busy until it is dropped.
@@ -113,12 +117,17 @@ fn bubbles(index: usize, app: Shared) -> Answer<Vec<Block>> {
     if page.done() && page.notes().exists() { page.blocks().map_err(said) } else { Ok(vec![]) }
 }
 
+/// Where the work is: page `place` of `count`, and lines or patches within it.
 #[derive(Clone, Serialize)]
 struct Progress {
-    index: usize,
-    line: usize,
-    lines: usize,
     painting: bool,
+    index: usize,
+    place: usize,
+    count: usize,
+    done: usize,
+    total: usize,
+    step: usize,
+    steps: usize,
 }
 
 #[derive(Clone, Serialize)]
@@ -129,26 +138,33 @@ struct Done {
     art: bool,
 }
 
-/// Translates one page again, or every page that is not done yet.
+/// Translates the chosen pages, also if they were done before, or every page that is not done yet.
 #[tauri::command(async)]
-fn translate(only: Option<usize>, app: Shared, handle: AppHandle) -> Answer<()> {
+fn translate(only: Option<Vec<usize>>, app: Shared, handle: AppHandle) -> Answer<()> {
     let work = Work::start(&app)?;
+    let stopped = || work.0.stop.load(Ordering::SeqCst);
     let (settings, styles, memory) = (Settings::load(), letter::styles().map_err(said)?, Memory::default());
-    // Ask first, so a missing model is one clear message and not one per page.
-    let models = model::models(&settings).map_err(said)?;
-    if !models.contains(&settings.model) && !models.contains(&settings.model.trim_end_matches(":latest").to_string()) {
-        return Err(format!("Ollama has no model called “{}”. Choose another one in Options.", settings.model));
-    }
     let pages = app.open.lock().unwrap().pages.clone();
-    for (index, page) in pages.iter().enumerate() {
-        if only.map_or(page.done(), |o| o != index) {
-            continue;
+    let chosen = |index: usize| only.as_ref().is_none_or(|o| o.contains(&index));
+    let todo: Vec<usize> = (0..pages.len()).filter(|&i| chosen(i) && (only.is_some() || !pages[i].done())).collect();
+    if !todo.is_empty() {
+        // Ask first, so a missing model is one clear message and not one per page.
+        let models = model::models(&settings).map_err(said)?;
+        if !models.contains(&settings.model) && !models.contains(&settings.model.trim_end_matches(":latest").to_string()) {
+            return Err(format!("Ollama has no model called “{}”. Choose another one in Options.", settings.model));
         }
-        let tell = |line, lines| drop(handle.emit("progress", Progress { index, line, lines, painting: false }));
+    }
+    let count = todo.len();
+    for (place, index) in todo.into_iter().enumerate() {
+        let page = &pages[index];
+        let tell = |done, total| {
+            let progress = Progress { painting: false, index, place, count, done, total, step: 0, steps: 0 };
+            drop(handle.emit("progress", progress));
+        };
         tell(0, 0);
         let result = folder::translate(page, &settings, &styles, &memory, &work.0.stop, tell);
-        if work.0.stop.load(Ordering::SeqCst) {
-            break;
+        if stopped() {
+            return Ok(());
         }
         let (remarks, error) = match result {
             Ok(remarks) => (remarks, None),
@@ -160,9 +176,8 @@ fn translate(only: Option<usize>, app: Shared, handle: AppHandle) -> Answer<()> 
         let _ = handle.emit("page-done", Done { index, remarks, error, art: page.needs_art() });
     }
     // FLUX comes last: it does not fit in memory together with the translator.
-    let wanted = |(index, page): &(usize, &Page)| only.is_none_or(|o| o == *index) && page.needs_art();
-    let paint: Vec<(usize, &Page)> = pages.iter().enumerate().filter(wanted).collect();
-    if !settings.flux || paint.is_empty() || work.0.stop.load(Ordering::SeqCst) {
+    let paint: Vec<usize> = (0..pages.len()).filter(|&i| chosen(i) && pages[i].needs_art()).collect();
+    if !settings.flux || paint.is_empty() {
         return Ok(());
     }
     let flux = flux::Model::default();
@@ -170,10 +185,14 @@ fn translate(only: Option<usize>, app: Shared, handle: AppHandle) -> Answer<()> 
         return Err("The pages are translated, but the art was not redrawn: FLUX is not downloaded yet. Turn it on again in Options.".into());
     }
     model::unload(&settings);
-    for (index, page) in paint {
-        let _ = handle.emit("progress", Progress { index, line: 0, lines: 0, painting: true });
-        let result = folder::paint(page, &flux, &styles, &work.0.stop);
-        if work.0.stop.load(Ordering::SeqCst) {
+    let count = paint.len();
+    for (place, index) in paint.into_iter().enumerate() {
+        let page = &pages[index];
+        let result = folder::paint(page, &flux, &styles, &work.0.stop, |done, total, step| {
+            let progress = Progress { painting: true, index, place, count, done, total, step, steps: flux::STEPS };
+            drop(handle.emit("progress", progress));
+        });
+        if stopped() {
             break;
         }
         let _ = handle.emit("page-done", Done { index, remarks: vec![], error: result.err().map(said), art: page.needs_art() });
@@ -195,6 +214,28 @@ fn get_flux(app: Shared, handle: AppHandle) -> Answer<()> {
         Err(_) if work.0.stop.load(Ordering::SeqCst) => Ok(()),
         other => other.map_err(said),
     }
+}
+
+#[tauri::command]
+fn version() -> &'static str {
+    update::VERSION
+}
+
+/// Gets a new version ready, and returns its number; none if this is the newest.
+#[tauri::command(async)]
+fn find_update(app: Shared) -> Answer<Option<String>> {
+    // Only one at a time, also when the window is loaded again.
+    let mut update = app.update.lock().unwrap();
+    if update.is_none() {
+        *update = update::prepare().map_err(said)?;
+    }
+    Ok(update.as_ref().map(|u| u.version.clone()))
+}
+
+#[tauri::command]
+fn restart(app: Shared, handle: AppHandle) {
+    app.restart.store(true, Ordering::SeqCst);
+    handle.exit(0);
 }
 
 #[tauri::command]
@@ -289,7 +330,7 @@ fn picture(app: &App, path: &str) -> Option<(Vec<u8>, &'static str)> {
 
 fn main() {
     let app = Arc::new(App::default());
-    let pictures = app.clone();
+    let (pictures, closing) = (app.clone(), app.clone());
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(app)
@@ -312,8 +353,18 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             open_folder, pick_folder, pick_text, bubbles, translate, stop, apply, learn, learned, forget, settings,
-            save_settings, models, reveal, flux_missing, get_flux
+            save_settings, models, reveal, flux_missing, get_flux,
+            version, find_update, restart
         ])
-        .run(tauri::generate_context!())
-        .expect("could not open the window");
+        .build(tauri::generate_context!())
+        .expect("could not open the window")
+        .run(move |_, event| {
+            // A download that is still going on must not hold up closing.
+            if let (RunEvent::Exit, Ok(update)) = (event, closing.update.try_lock())
+                && let Some(update) = update.as_ref()
+                && let Err(error) = update.install(closing.restart.load(Ordering::SeqCst))
+            {
+                eprintln!("{error:#}");
+            }
+        });
 }

@@ -1,10 +1,12 @@
 //! Finds the blocks of text on a page.
 use crate::ocr;
 use anyhow::{Context, Result};
-use image::RgbaImage;
+use image::{RgbaImage, imageops};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::{path::Path, sync::LazyLock};
+
+static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{L}{2}").unwrap());
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
@@ -67,7 +69,6 @@ impl Block {
     /// Text on artwork is only worth translating when it has real words in it and can
     /// be erased cleanly, which a "sign" that is part of the drawing can not.
     pub fn wanted(&self, outside: bool) -> bool {
-        static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{L}{2}").unwrap());
         self.plain || (outside && self.shape.as_deref() == Some("art") && WORD.is_match(&self.text))
     }
     pub fn rect(&self, p: &RgbaImage) -> Rect {
@@ -526,9 +527,42 @@ fn separate(p: &RgbaImage, mut lines: Vec<ocr::Line>) -> Vec<Vec<ocr::Line>> {
     vec![lines]
 }
 
+/// Reading a whole page can miss a small line. This looks around each text again, enlarged.
+fn look_again(p: &RgbaImage, mut lines: Vec<ocr::Line>, language: &str) -> Vec<ocr::Line> {
+    const SCALE: f64 = 2.0;
+    for text in group(lines.clone()) {
+        let (all, tall) = (text.iter().skip(1).fold(text[0].area, |r, l| r.union(&l.area)), line_height(&text));
+        let near = Pixels::new(p, all.x - tall, all.y - 1.7 * tall, all.right() + tall, all.bottom() + 1.7 * tall);
+        let (w, h) = ((near.x1 - near.x0 + 1) as u32, (near.y1 - near.y0 + 1) as u32);
+        let part = imageops::crop_imm(p, near.x0 as u32, near.y0 as u32, w, h).to_image();
+        let big = imageops::resize(&part, w * SCALE as u32, h * SCALE as u32, imageops::FilterType::CatmullRom);
+        // The first reading is good enough if this one fails.
+        for line in ocr::lines(&big, language, true).unwrap_or_default() {
+            let a = line.area;
+            let area = Rect {
+                x: a.x / SCALE + near.x0 as f64,
+                y: a.y / SCALE + near.y0 as f64,
+                w: a.w / SCALE,
+                h: a.h / SCALE,
+            };
+            // It has to belong to this text, be whole, and not be known already.
+            let across = |b: &Rect| area.right().min(b.right()) - area.x.max(b.x);
+            let down = |b: &Rect| area.bottom().min(b.bottom()) - area.y.max(b.y);
+            let known = lines.iter().any(|l| across(&l.area) > 0.0 && down(&l.area) > 0.3 * area.h.min(l.area.h));
+            let whole = a.x > 2.0 && a.y > 2.0 && a.right() < big.width() as f64 - 2.0 && a.bottom() < big.height() as f64 - 2.0;
+            let alike = area.h > 0.6 * tall && area.h < 1.6 * tall && across(&all) > 0.7 * area.w;
+            if !known && whole && alike && WORD.is_match(&line.text) {
+                lines.push(ocr::Line { text: line.text, area });
+            }
+        }
+    }
+    lines
+}
+
 pub fn read(path: &Path, language: &str) -> Result<Vec<Block>> {
     let mut p = open(path)?;
-    let groups: Vec<_> = group(ocr::lines(&p, language)?).into_iter().flat_map(|g| separate(&p, g)).collect();
+    let lines = look_again(&p, ocr::lines(&p, language, false)?, language);
+    let groups: Vec<_> = group(lines).into_iter().flat_map(|g| separate(&p, g)).collect();
     let (w, h) = (p.width() as f64, p.height() as f64);
     let part = |b: &Pixels| {
         let (x, y) = (b.x0 as f64 / w, b.y0 as f64 / h);

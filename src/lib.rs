@@ -7,6 +7,8 @@ pub mod model;
 pub mod ocr;
 pub mod page;
 pub mod repair;
+pub mod tools;
+pub mod update;
 
 use std::path::PathBuf;
 

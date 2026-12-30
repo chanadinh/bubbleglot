@@ -12,10 +12,14 @@
   <button id="again">Translate Page Again</button>
   <button id="reveal">Show File</button>
   <button id="open-options">Options</button>
+  <button id="restart" hidden></button>
   <button id="go" class="main">Translate</button>
 </header>
 <main>
-  <nav id="pages" aria-label="Pages"></nav>
+  <nav aria-label="Pages">
+    <label id="all-row" class="check" hidden><input type="checkbox" id="all"> <span id="all-text">Select all</span></label>
+    <div id="pages"></div>
+  </nav>
   <section id="empty">
     <h1>Drop a folder of pages here</h1>
     <p>English pages as PNG, JPG or WebP. Your originals are never changed.</p>
@@ -38,7 +42,7 @@
     </form>
   </aside>
 </main>
-<footer><progress id="bar" hidden></progress><span id="status" role="status"></span></footer>
+<footer><progress id="bar" max="1" hidden></progress><span id="status" role="status"></span></footer>
 
 <dialog id="options">
   <form method="dialog">
@@ -49,7 +53,7 @@
     <label class="check"><input type="checkbox" id="flux"> Redraw the art behind that text with FLUX</label>
     <p class="small">Looks best, but adds about 2 to 5 minutes for each page with such text.</p>
     <label for="notes">Who is talking, and how they should sound</label>
-    <textarea id="notes" rows="4" placeholder="For example: two classmates, tớ/cậu. The teacher says thầy/em."></textarea>
+    <textarea id="notes" rows="2" placeholder="For example: two classmates, tớ/cậu. The teacher says thầy/em."></textarea>
     <label for="model">Model</label>
     <select id="model"></select>
     <label for="address">Ollama address</label>
@@ -58,6 +62,9 @@
     <h3>Learned lines: <span id="count">0</span></h3>
     <p class="small">Lines you correct are remembered and guide later pages. You can also teach the app from the open pages in Vietnamese, or from a text file with lines like: Are you okay? = Có sao không?</p>
     <p class="row"><button type="button" id="learn-pages">Learn from Pages…</button><button type="button" id="learn-text">Learn from Text File…</button><button type="button" id="forget">Forget All…</button></p>
+    <h3>Version <span id="version"></span></h3>
+    <label class="check"><input type="checkbox" id="updates"> Update automatically</label>
+    <p class="row"><button type="button" id="find-update">Check for Updates</button><span class="small" id="update-status" role="status"></span></p>
     <p class="row end"><button class="main" id="close-options">Done</button></p>
   </form>
 </dialog>
