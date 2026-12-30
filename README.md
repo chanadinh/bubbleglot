@@ -6,17 +6,22 @@ fit each bubble or box. Your originals are never changed. For Mac (Apple silicon
 
 ## Install on a Mac
 
-Paste this in Terminal. It needs [Homebrew](https://brew.sh), and while this repository is private, a
-GitHub account that can see it. The first time, run `brew install gh` and `gh auth login`.
+1. Download `Manga-Translator-Mac.dmg` from the
+   [latest release](https://github.com/chanadinh/manga-translator/releases/latest) and open it.
+2. Drag Manga Translator onto Applications.
+3. The first time you open it, macOS says it could not verify the app, because it is not checked by
+   Apple. Click Done, open System Settings > Privacy & Security and click Open Anyway.
+
+To update, quit the app and do steps 1 and 2 again.
+
+To avoid that warning, get the same installer from Terminal instead. It needs
+[Homebrew](https://brew.sh), then the first time `brew install gh` and `gh auth login`:
 
 ```
-gh release download --repo chanadinh/manga-translator --pattern Manga-Translator-Mac.zip --dir /tmp --clobber && ditto -x -k /tmp/Manga-Translator-Mac.zip /Applications && open "/Applications/Manga Translator.app"
+gh release download --repo chanadinh/manga-translator --pattern Manga-Translator-Mac.dmg --dir ~/Downloads --clobber && open ~/Downloads/Manga-Translator-Mac.dmg
 ```
 
-Run it again to update; quit the app first.
-
-The app is not checked by Apple, so if you download it in a browser instead, macOS says it could not
-verify it. To allow it, open System Settings > Privacy & Security and click Open Anyway.
+While this repository is private, only GitHub accounts that can see it can download the app.
 
 ## Install on Windows
 
@@ -48,6 +53,6 @@ To use other fonts, save your own `fonts.json` in `~/Library/Application Support
 
 Needs Rust. `src/` does the work and `ui/` is the window, shared by both versions.
 
-- `./build-mac.sh` makes the Mac app
+- `./build-mac.sh` makes the Mac app, then `./build-dmg.sh` puts it in an installer
 - `./build-windows.sh` makes the Windows app, on a Mac with `brew install rustup mingw-w64`
 - `cargo test --lib` runs the tests
