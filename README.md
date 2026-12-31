@@ -10,7 +10,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/chanadinh/bubbleglot" alt="MIT license"></a>
 </p>
 
-![An English comic page, and the same page lettered in Vietnamese by BubbleGlot](docs/before-after.jpg)
+![An English manga page, and the same page lettered in Vietnamese by BubbleGlot](docs/before-after.jpg)
 
 Drop in a folder of pages. BubbleGlot finds the text, translates it with an AI model that runs on your computer,
 erases the English and letters the translation so that it fits every bubble. No account, no API key, no cost per
@@ -111,7 +111,10 @@ Ideas, bug reports and pull requests are welcome. If BubbleGlot is useful to you
 
 ## Credits
 
-BubbleGlot is under the [MIT license](LICENSE). The comic in the pictures is
+BubbleGlot is under the [MIT license](LICENSE). That does not cover the art in the pictures.
+
+The manga page at the top is by Ringoya, used with permission; the English version is by ichigo.moe and the
+Vietnamese by BubbleGlot. The comic in the window is
 [Pepper&Carrot](https://www.peppercarrot.com), episode 6, by David Revoy,
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), changed: translated into Vietnamese by BubbleGlot.
 

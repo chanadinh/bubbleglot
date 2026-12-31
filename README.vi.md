@@ -61,5 +61,8 @@ mỗi trang mất khoảng 1 đến 3 phút.
 Thấy hữu ích thì cho mình xin một star để nhiều người biết đến hơn nhé. Chi tiết khác có trong
 [README tiếng Anh](README.md).
 
-Truyện trong hình: [Pepper&Carrot](https://www.peppercarrot.com) tập 6 của David Revoy,
+Trang manga ở đầu trang là của Ringoya, dùng khi đã được cho phép; bản tiếng Anh của ichigo.moe, bản tiếng Việt do
+BubbleGlot dịch. Hình này không thuộc giấy phép MIT của app.
+
+Truyện trong hình cửa sổ app: [Pepper&Carrot](https://www.peppercarrot.com) tập 6 của David Revoy,
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), đã được BubbleGlot dịch sang tiếng Việt.
