@@ -1,0 +1,75 @@
+# Tests every change on a Mac and on Windows, and builds the downloads.
+# Pushing a tag such as v2.6.0 also publishes them, with the text in release-notes.md.
+name: Build
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      MANGA_DATA: ${{ github.workspace }}/test-data
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: test-${{ matrix.os }}-${{ hashFiles('Cargo.lock') }}
+      - run: cargo test --release --lib --locked
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: build-${{ hashFiles('Cargo.lock') }}
+      - run: brew install mingw-w64 makensis
+      - run: rustup target add x86_64-pc-windows-gnu
+      - run: ./build-mac.sh && ./build-dmg.sh
+      - run: ./build-windows.sh && ./build-setup.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BubbleGlot
+          if-no-files-found: error
+          path: |
+            dist/BubbleGlot-Mac.dmg
+            dist/BubbleGlot-Mac.zip
+            dist/BubbleGlot-Setup.exe
+            dist/BubbleGlot-Windows.zip
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [test, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: BubbleGlot
+          path: dist
+      - name: The tag has to be the version in Cargo.toml
+        run: test "$TAG" = "v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+      - run: gh release create "$TAG" --verify-tag --title "BubbleGlot ${TAG#v}" --notes-file release-notes.md dist/*
