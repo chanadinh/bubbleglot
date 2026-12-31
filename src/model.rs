@@ -3,6 +3,7 @@ use crate::{
     language::{self, Language},
     learn::Edit,
     page::Block,
+    sounds,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use regex::Regex;
@@ -139,11 +140,17 @@ fn prompt(blocks: &[&Block], learned: &[Edit], notes: &str, language: &Language)
     // Naming the speaker and the meaning first gives clearly better translations.
     out += &format!(
         "For each line first write speaker (who talks to whom, and the pronouns they use in \
-            {name}), then meaning (what the line really says, in plain English, with idioms \
+            {name}; or only the word sound, when the line is a noise such as CRASH or KNOCK that nobody \
+            says), then meaning (what the line really says, in plain English, with idioms \
             explained), then {KEY} (the line in {name}), then mood (speech, unless the voice clearly \
          changes). Start each with its line number.\n\n"
     );
-    let lines: Vec<String> = blocks.iter().enumerate().map(|(i, b)| format!("{}. {}", i + 1, b.text)).collect();
+    let lines: Vec<String> = blocks.iter().enumerate().map(|(i, b)| {
+            // Without this, a small model takes SCRUB for something that is said.
+            let kind = if b.loose { "[not in a bubble: a sound or a sign] " } else { "" };
+            format!("{}. {kind}{}", i + 1, b.text)
+        })
+        .collect();
     out + &lines.join("\n")
 }
 
@@ -159,6 +166,49 @@ fn check_mood(mood: &str, new: &str, shape: &str, loud: bool) -> String {
 
 /// The new words and the mood for each block. `progress` gets the number of lines done.
 pub fn translate(
+    settings: &Settings, blocks: &[&Block], learned: &[Edit], stop: &AtomicBool, mut progress: impl FnMut(usize),
+) -> Result<Vec<(String, String)>> {
+    // Known sounds need no model, unless the reader once wrote another one.
+    let known = |b: &Block| {
+        if own_line(learned, b) { None } else { sounds::find(&b.text, b.loose, settings.language()) }
+    };
+    let sounds: Vec<Option<String>> = blocks.iter().map(|b| known(b)).collect();
+    let lines: Vec<&Block> = blocks.iter().zip(&sounds).filter(|(_, s)| s.is_none()).map(|(b, _)| *b).collect();
+    let first = blocks.len() - lines.len();
+    let mut said = if lines.is_empty() {
+        vec![]
+    } else {
+        translate_lines(settings, &lines, learned, stop, |n| progress(first + n))?
+    }
+    .into_iter();
+    let usual = usual_height(blocks);
+    let sound = |b: &Block, new| (new, if is_loud(b, usual) { "shout" } else { "speech" }.to_string());
+    Ok((blocks.iter().zip(sounds)).map(|(b, s)| s.map_or_else(|| said.next().unwrap(), |s| sound(b, s))).collect())
+}
+
+/// The reader once wrote their own words for this line.
+fn own_line(learned: &[Edit], block: &Block) -> bool {
+    learned.iter().any(|e| e.english.trim().eq_ignore_ascii_case(block.text.trim()))
+}
+
+/// Whether this can be the translation of a word or two on artwork. A model without an answer writes
+/// a remark instead, such as "there is no word for this", and "Ta-" is a misread Japanese sound.
+fn fits(english: &str, new: &str) -> bool {
+    let words = |t: &str| t.split_whitespace().count();
+    let misread = english.chars().filter(|c| c.is_alphabetic()).count() < 3 && english.chars().any(char::is_lowercase);
+    !misread && words(new) <= 2 * words(english) + 1
+}
+
+fn usual_height(blocks: &[&Block]) -> f64 {
+    let mut heights: Vec<f64> = blocks.iter().map(|b| b.line_height).collect();
+    heights.sort_by(f64::total_cmp);
+    heights[heights.len() / 2]
+}
+fn is_loud(block: &Block, usual: f64) -> bool {
+    block.line_height > usual * 1.35
+}
+
+fn translate_lines(
     settings: &Settings, blocks: &[&Block], learned: &[Edit], stop: &AtomicBool, mut progress: impl FnMut(usize),
 ) -> Result<Vec<(String, String)>> {
     let (count, language) = (blocks.len(), settings.language());
@@ -190,7 +240,20 @@ pub fn translate(
     };
     let mut said = finish(&answer, blocks)?;
     // A failed second try must not lose the page.
-    match no_english(settings, blocks, learned, &mut said, stop) {
+    let mut heard = hear(settings, blocks, learned, &answer, &mut said, stop).unwrap_or_default();
+    // A drawn sound without a good word for it stays as the artist drew it.
+    for (i, block) in blocks.iter().enumerate() {
+        if block.loose && !heard.contains(&i) && !own_line(learned, block) && !fits(&block.text, &said[i].0) {
+            said[i].0.clear();
+            heard.push(i);
+        }
+    }
+    // A sound can be the same in English.
+    let words: Vec<usize> = (0..blocks.len()).filter(|i| !heard.contains(i)).collect();
+    let (lines, mut rest): (Vec<&Block>, Vec<_>) = words.iter().map(|&i| (blocks[i], said[i].clone())).unzip();
+    let result = no_english(settings, &lines, learned, &mut rest, stop);
+    words.into_iter().zip(rest).for_each(|(i, line)| said[i] = line);
+    match result {
         Err(_) if stop.load(Ordering::Relaxed) => bail!("stopped"),
         _ => Ok(said),
     }
@@ -279,12 +342,10 @@ fn finish(answer: &str, blocks: &[&Block]) -> Result<Vec<(String, String)>> {
             *mood = "speech".into();
         }
     }
-    let mut heights: Vec<f64> = blocks.iter().map(|b| b.line_height).collect();
-    heights.sort_by(f64::total_cmp);
-    let usual = heights[heights.len() / 2];
+    let usual = usual_height(blocks);
     Ok((said.into_iter().zip(blocks))
         .map(|((new, mood), b)| {
-            let mood = check_mood(&mood, &new, b.shape.as_deref().unwrap_or("bubble"), b.line_height > usual * 1.35);
+            let mood = check_mood(&mood, &new, b.shape.as_deref().unwrap_or("bubble"), is_loud(b, usual));
             (new, mood)
         })
         .collect())
@@ -379,6 +440,66 @@ struct Word {
     #[serde(default)]
     kind: String,
     translation: String,
+}
+
+/// Asks about possible sounds once more, on their own: among the lines of a page, a small model
+/// makes a sentence out of them. Returns which lines were sounds.
+fn hear(
+    settings: &Settings, blocks: &[&Block], learned: &[Edit], answer: &str, said: &mut [(String, String)], stop: &AtomicBool,
+) -> Result<Vec<usize>> {
+    #[derive(Deserialize)]
+    struct Speakers {
+        translations: Vec<Speaker>,
+    }
+    #[derive(Deserialize)]
+    struct Speaker {
+        #[serde(default)]
+        speaker: String,
+    }
+    let speakers: Speakers = serde_json::from_str(answer)?;
+    let name = settings.language().name;
+    let short = |b: &Block| b.text.split_whitespace().count() < 4 && b.text.chars().any(char::is_alphabetic);
+    let is_sound = |s: &Speaker| s.speaker.trim().to_lowercase().starts_with("sound");
+    let maybe: Vec<usize> = (0..blocks.len())
+        .filter(|&i| short(blocks[i]) && !own_line(learned, blocks[i]) && (blocks[i].loose || speakers.translations.get(i).is_some_and(is_sound)))
+        .collect();
+    if maybe.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut heard = vec![];
+    let mut question = format!(
+        "These words are drawn into the pictures of a comic. Many are noises. For each one write kind (noise: \
+         a sound effect; sign: something written on a door, wall or paper; speech: something a person says), \
+         then meaning (for a noise: what makes it and what it sounds like), then {KEY} in {name}. For a noise, \
+         write the short sound word that {name} comics use for it, one or two words that imitate the noise, \
+         never a sentence or a description. No English may be left.\n"
+    );
+    for (n, &i) in maybe.iter().enumerate() {
+        question += &format!("\n{}. {}", n + 1, blocks[i].text.to_lowercase());
+    }
+    let (count, text) = (maybe.len(), json!({"type": "string"}));
+    let format = json!({
+        "type": "object", "required": ["words"],
+        "properties": {"words": {
+            "type": "array", "minItems": count, "maxItems": count,
+            "items": {
+                "type": "object", "required": ["kind", "meaning", KEY],
+                "properties": {"kind": {"type": "string", "enum": ["noise", "sign", "speech"]}, "meaning": text, KEY: text}}}}});
+    let answer = chat(settings, question, format, 0.0, stop, |answer| answer.chars().count() < 500 * count + 500)?;
+    #[cfg(test)]
+    println!("{answer}");
+    let answer: Second = serde_json::from_str(&answer)?;
+    for (i, word) in maybe.into_iter().zip(answer.words) {
+        // "RÔ-RÔ" can be on two lines.
+        let new = word.translation.replace('-', " ").trim().to_uppercase();
+        // What somebody says, or a sign, was translated better together with the page.
+        if word.kind == "noise" && !new.is_empty() && new.split_whitespace().count() < 4 && fits(&blocks[i].text, &new) {
+            let mood = if is_loud(blocks[i], usual_height(blocks)) { "shout" } else { "speech" };
+            said[i] = (new, mood.into());
+            heard.push(i);
+        }
+    }
+    Ok(heard)
 }
 
 /// Has the English words that were left in the lines translated.
@@ -499,6 +620,13 @@ mod tests {
     }
 
     #[test]
+    fn remarks_and_misread_sounds_are_not_drawn() {
+        assert!(fits("ROLF", "RÔ RÔ") && fits("EMERGENCY ENTRANCE", "CỬA VÀO KHẨN CẤP") && fits("NO!", "KHÔNG!"));
+        assert!(!fits("ROLE ROLF", "KHÔNG CÓ TỪ TIẾNG VIỆT TƯƠNG ỨNG!"));
+        assert!(!fits("Ta-", "TÁCH"));
+    }
+
+    #[test]
     fn moods_follow_the_shape_and_size() {
         assert_eq!(check_mood("narration", "A", "bubble", false), "speech");
         assert_eq!(check_mood("speech", "A", "box", false), "narration");
@@ -571,6 +699,37 @@ mod tests {
         }
         assert!(said[0].0.contains("KOMONA") && said[8].0.contains("RIVERTOWN"));
         assert!(!said[1].0.contains("POTION") && !said[2].0.contains("TYPE") && !said[4].0.contains("LOOK"));
+    }
+
+    #[test]
+    #[ignore]
+    fn heretic_hears_sounds() {
+        // Real lines; the marked ones have no bubble.
+        let pages: [&[(&str, bool)]; 3] = [
+            &[
+                ("SCRUB", true), ("I'VE BEEN HERE OVER 24 HOURS SINCE YESTERDAY MORNING.", false),
+                ("HELPING OUT WITH THE DOCTOR'S EXPERI- MENTS.", false), ("I ONLY SLEPT 3 HOURS...", false),
+                ("SCRUB", true), ("THEN I WIN.", false), ("YEAH, ME TOO.", false), ("I ONLY SLEPT 2 HOURS!", false),
+            ],
+            &[
+                ("KNOCK KNOCK", true), ("PLEASED TO MEET YOU!", false), ("ROLF ROLF", true), ("UM I, UH..", false),
+                ("SLUUURP", false), ("EAT WHEN YA CAN EAT.", false), ("WEE OOO", true), ("SKREEE", true),
+            ],
+            &[
+                ("Ladies & Gentlemen...", false), ("... Potion of ZOMBIFICATION!", false), ("Clap clap", true),
+                ("EMERGENCY ENTRANCE", true), ("Wait!", false), ("No!", false),
+            ],
+        ];
+        let code = std::env::var("TO").unwrap_or("vi".into());
+        for lines in pages {
+            let blocks: Vec<Block> =
+                lines.iter().map(|l| Block { text: l.0.into(), loose: l.1, line_height: 0.02, ..Block::default() }).collect();
+            let settings = Settings { language: code.clone(), ..Settings::default() };
+            let said = translate(&settings, &blocks.iter().collect::<Vec<_>>(), &[], &AtomicBool::new(false), |_| ()).unwrap();
+            for (l, s) in lines.iter().zip(said) {
+                println!("{:40} {} ({})", l.0.chars().take(38).collect::<String>(), s.0, s.1);
+            }
+        }
     }
 
     #[test]

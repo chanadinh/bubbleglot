@@ -42,7 +42,7 @@ truyện tranh miễn phí.
 | **Ổ cứng trống** | 8 GB | 12 GB |
 | **FLUX vẽ lại tranh** (tùy chọn) | macOS 26, thêm 5 GB ổ cứng | thêm 5 GB ổ cứng và card đồ họa có Vulkan |
 
-Phần lớn là do model AI, chiếm khoảng 6 GB RAM; bản thân app chỉ khoảng 5 MB. Máy 8 GB RAM thì chọn model Ollama nhỏ hơn
+Phần lớn là do model AI, chiếm khoảng 6 GB RAM; bản thân app chỉ khoảng 6 MB. Máy 8 GB RAM thì chọn model Ollama nhỏ hơn
 trong Options, bản dịch sẽ đơn giản hơn. Chỉ cần mạng khi cài đặt, cập nhật và tải model.
 
 Mình mới thử trên MacBook Air M2 16 GB. Cột Windows chưa được thử trên PC thật.
@@ -75,7 +75,7 @@ mỗi trang mất khoảng 1 đến 3 phút.
 
 - Truyện gốc phải là tiếng Anh. Ngoài tiếng Việt, app còn dịch sang tiếng Indonesia, Tây Ban Nha, Bồ Đào Nha
   (Brazil), Pháp, Đức và Ý. AI vẫn có lúc dịch sai, nên hãy đọc lại trước khi chia sẻ. Bấm vào bong bóng để sửa.
-- Font truyện tranh có bản quyền nên không đi kèm app. Danh sách font nằm trong [fonts.json](fonts.json).
+- Font truyện tranh miễn phí có sẵn trong app, đủ dấu tiếng Việt. Muốn dùng font riêng thì xem mẫu [fonts.json](fonts.json).
 - Hãy dùng cho những truyện bạn có quyền dịch.
 
 Thấy hữu ích thì cho mình xin một star để nhiều người biết đến hơn nhé. Chi tiết khác có trong

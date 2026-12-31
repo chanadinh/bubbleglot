@@ -11,14 +11,14 @@ to="dist/BubbleGlot for Windows"
 rm -rf "$to"
 mkdir -p "$to/fonts"
 cp "$from/bubbleglot.exe" "$to/BubbleGlot.exe"
-cp "$from/manga.exe" "$from/WebView2Loader.dll" windows/README.txt "$to/"
-# The comic fonts named in fonts.json, from this Mac.
+cp "$from/manga.exe" "$from/WebView2Loader.dll" windows/README.txt "fonts/Font license.txt" "$to/"
+# The author's own comic fonts named in fonts.json, from this Mac. The free ones are in the app.
 for font in "000SpinerRackBB-Normal.otf" "CCSpellcaster.ttf" "000 WildWords2 TB Italic.ttf" \
   "000CCBattleCryTB-Regular.otf" "000ZoinksiCiel-Regular.ttf" "000 CCMonologous [TeddyBear].ttf" \
   "MTO Wahroonga.ttf" "000MilkMustacheBB-Bold.otf" "000 Entrails BB [TeddyBear].ttf"; do
   cp "$HOME/Library/Fonts/$font" "$to/fonts/" || echo "missing font: $font"
 done
 (cd dist && rm -f "BubbleGlot for Windows.zip" && zip -qr "BubbleGlot for Windows.zip" "BubbleGlot for Windows")
-# For sharing: the fonts belong to their makers, so they stay out.
+# For sharing: those fonts belong to their makers, so they stay out.
 (cd dist && rm -f BubbleGlot-Windows.zip && zip -qr BubbleGlot-Windows.zip "BubbleGlot for Windows" -x "*/fonts/*")
 echo "Built $to"

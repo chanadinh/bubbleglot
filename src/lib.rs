@@ -1,4 +1,5 @@
 //! Translates English comic pages into other languages on this computer.
+mod burst;
 pub mod flux;
 pub mod folder;
 pub mod language;
@@ -8,6 +9,7 @@ pub mod model;
 pub mod ocr;
 pub mod page;
 pub mod repair;
+mod sounds;
 pub mod tools;
 pub mod update;
 

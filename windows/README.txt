@@ -20,6 +20,6 @@ Options. The app downloads it once (5 GB). It needs a graphics card with Vulkan.
 
 The app updates itself only when it was installed with the setup program.
 
-Comic fonts: put them in a folder called "fonts" next to the app. Without them
-the app uses a plain Windows font.
+Comic fonts are included. To use others, put them in a folder called "fonts" next
+to the app and name them in your own fonts.json; see the page on GitHub.
 manga.exe is the same tool for the command line.

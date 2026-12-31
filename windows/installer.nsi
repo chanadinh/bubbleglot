@@ -90,6 +90,7 @@ Section "${NAME}"
   File "${FROM}\manga.exe"
   File "${FROM}\WebView2Loader.dll"
   File "${FROM}\README.txt"
+  File "${FROM}\Font license.txt"
   !ifdef FONTS
     SetOutPath "$INSTDIR\fonts"
     File "${FROM}\fonts\*.*"
@@ -137,6 +138,7 @@ Section "Uninstall"
   Delete "$INSTDIR\manga.exe"
   Delete "$INSTDIR\WebView2Loader.dll"
   Delete "$INSTDIR\README.txt"
+  Delete "$INSTDIR\Font license.txt"
   !ifdef FONTS
     !include "${FONTS}"
   !endif

@@ -1,5 +1,5 @@
 //! Finds the blocks of text on a page.
-use crate::ocr;
+use crate::{burst, ocr};
 use anyhow::{Context, Result};
 use image::{RgbaImage, imageops};
 use regex::Regex;
@@ -56,6 +56,9 @@ pub struct Block {
     pub plain: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shape: Option<String>,
+    /// A few words without a bubble or box of their own: most often a sound.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub loose: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mood: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -145,7 +148,12 @@ pub fn blank(p: &mut RgbaImage, block: &Block) -> Color {
             Pixels::new(p, (r[0] * w).round(), (r[1] * h).round(), x1, y1)
         })
         .collect();
-    let paint = middle(p, &outline(&rows));
+    if block.loose && let Some(bursts) = bursts(p, &rows) {
+        bursts.iter().for_each(|b| b.clear(p));
+        return [255; 3];
+    }
+    let around = outline(&rows);
+    let paint = middle(p, &around);
     // Also paint the gaps between the lines.
     for i in 1..rows.len() {
         let (a, b) = (rows[i - 1], rows[i]);
@@ -154,6 +162,8 @@ pub fn blank(p: &mut RgbaImage, block: &Block) -> Color {
         }
     }
     let fill = image::Rgba([paint[0] as u8, paint[1] as u8, paint[2] as u8, 255]);
+    let border = border(p, &rows, paint);
+    let kept: Vec<_> = border.iter().map(|&(x, y)| (x, y, *p.get_pixel(x as u32, y as u32))).collect();
     for b in rows {
         for y in b.y0..=b.y1 {
             for x in b.x0..=b.x1 {
@@ -161,7 +171,56 @@ pub fn blank(p: &mut RgbaImage, block: &Block) -> Color {
             }
         }
     }
+    for (x, y, old) in kept {
+        p.put_pixel(x as u32, y as u32, old);
+    }
     paint
+}
+
+/// The small bubbles behind these lines, if letters cross the border of each.
+fn bursts(p: &RgbaImage, rows: &[Pixels]) -> Option<Vec<burst::Burst>> {
+    rows.iter().map(|r| burst::find(p, [r.x0, r.y0, r.x1, r.y1])).collect()
+}
+
+/// What runs into the area of a text from outside: the border of a small bubble, and the art behind it.
+fn border(p: &RgbaImage, rows: &[Pixels], paint: Color) -> Vec<(i32, i32)> {
+    let (w, h) = (p.width() as i32, p.height() as i32);
+    let within = |at: (i32, i32)| rows.iter().any(|r| r.holds(at));
+    let other = |(x, y): (i32, i32)| !close(color(p, x, y), paint, 40);
+    let near = |(x, y): (i32, i32)| {
+        around(x as usize, y as usize, w as usize, h as usize).map(move |(i, _)| (i as i32 % w, i as i32 / w))
+    };
+    // A letter can stick out a little, but a border runs on.
+    let far = rows.iter().map(|r| r.y1 - r.y0 + 1).min().unwrap_or(0) as i32 / 2;
+    let beyond = |(x, y): (i32, i32)| {
+        rows.iter().all(|r| x < r.x0 as i32 - far || x > r.x1 as i32 + far || y < r.y0 as i32 - far || y > r.y1 as i32 + far)
+    };
+    let runs_on = |start: (i32, i32)| {
+        let (mut path, mut been) = (vec![start], std::collections::HashSet::from([start]));
+        while let Some(at) = path.pop() {
+            if beyond(at) {
+                return true;
+            }
+            path.extend(near(at).filter(|&n| !within(n) && other(n) && been.insert(n)));
+        }
+        false
+    };
+    let edge = |&at: &(i32, i32)| within(at) && other(at) && near(at).any(|n| !within(n) && other(n) && runs_on(n));
+    let mut found: Vec<(i32, i32)> = rows.iter().flat_map(|r| r.edges()).filter(edge).collect();
+    let mut seen: std::collections::HashSet<_> = found.iter().copied().collect();
+    let mut next = 0;
+    while next < found.len() {
+        for at in near(found[next]).filter(|&at| within(at) && other(at)) {
+            if seen.insert(at) {
+                found.push(at);
+            }
+        }
+        next += 1;
+    }
+    // With its soft edge.
+    let soft: Vec<_> = found.iter().flat_map(|&at| near(at)).filter(|&at| within(at) && seen.insert(at)).collect();
+    found.extend(soft);
+    found
 }
 
 /// Joined pixels of one kind inside an area, skipping those that run into its edge:
@@ -514,11 +573,92 @@ fn in_bubble(p: &RgbaImage, lines: &[ocr::Line]) -> bool {
     even * 10 > around.len() * 7 && white * 10 > sides.len() * 8
 }
 
+/// The same word, with at most one letter read differently.
+fn alike(a: &str, b: &str) -> bool {
+    let (a, b): (Vec<char>, Vec<char>) = (a.trim().chars().collect(), b.trim().chars().collect());
+    a.len() == b.len() && a.len() > 3 && a.iter().zip(&b).filter(|(a, b)| a != b).count() < 2
+}
+
+/// The even area around a text.
+struct Around {
+    /// It surrounds nearly every line of the text, and nothing sticks out of it.
+    holds: bool,
+    /// It also has the closed, full shape of a bubble or box.
+    bubble: bool,
+    /// It goes on far beyond the text, as in a bubble that is open to the white of the page.
+    open: bool,
+    /// How much larger it is than the text.
+    size: f64,
+}
+
+fn around_text(p: &RgbaImage, lines: &[ocr::Line]) -> Around {
+    let all = lines.iter().skip(1).fold(lines[0].area, |r, l| r.union(&l.area));
+    let (w, h) = (p.width() as usize, p.height() as usize);
+    let ring = outline(&padded(p, lines));
+    let usual = middle(p, &ring);
+    let most = ((w * h) / 8).min((all.w * all.h * 40.0) as usize);
+    let fits = |i: usize| close(color(p, (i % w) as i32, (i / w) as i32), usual, 40);
+    let mut owner = vec![0u32; w * h];
+    // The largest area next to the text; letters can close off small ones.
+    let (mut best, mut number, mut count) = (vec![], 0, 0);
+    for start in ring.iter().map(|&(x, y)| y as usize * w + x as usize) {
+        if owner[start] > 0 || !fits(start) {
+            continue;
+        }
+        count += 1;
+        owner[start] = count;
+        let (mut area, mut next) = (vec![start], 0);
+        while next < area.len() && area.len() <= most {
+            let i = area[next];
+            next += 1;
+            for (n, side) in around(i % w, i / w, w, h) {
+                if side && owner[n] == 0 && fits(n) {
+                    owner[n] = count;
+                    area.push(n);
+                }
+            }
+        }
+        if area.len() > best.len() {
+            (best, number) = (area, count);
+        }
+    }
+    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
+    for i in &best {
+        (x0, y0, x1, y1) = (x0.min(i % w), y0.min(i / w), x1.max(i % w), y1.max(i / w));
+    }
+    let inside = |l: &&ocr::Line| {
+        let edge: Vec<_> = padded(p, std::slice::from_ref(*l))[0].edges().collect();
+        edge.iter().filter(|e| owner[e.1 as usize * w + e.0 as usize] == number).count() * 2 > edge.len()
+    };
+    let within = all.x >= x0 as f64 && all.y >= y0 as f64 && all.right() <= x1 as f64 && all.bottom() <= y1 as f64;
+    let holds = !best.is_empty() && within && lines.iter().filter(inside).count() * 4 >= lines.len() * 3;
+    // The white outline of letters on artwork, or the paper between drawings, fills little of its frame.
+    let full = best.len() as f64 > 0.42 * ((x1 + 1).saturating_sub(x0) * (y1 + 1).saturating_sub(y0)) as f64;
+    Around { holds, bubble: holds && full && best.len() <= most, open: best.len() > most, size: best.len() as f64 / (all.w * all.h) }
+}
+
 /// Splits text on artwork from a bubble right above or below it.
 fn separate(p: &RgbaImage, mut lines: Vec<ocr::Line>) -> Vec<Vec<ocr::Line>> {
-    if !is_plain(p, &lines) {
+    // The same sound twice, in two joined bubbles side by side.
+    if let [a, b] = &lines[..]
+        && alike(&a.text, &b.text)
+        && (a.area.x + a.area.w / 2.0 - b.area.x - b.area.w / 2.0).abs() > 0.3 * a.area.w.min(b.area.w)
+        && !is_plain(p, &lines)
+        && bursts(p, &padded(p, &lines)).is_some()
+    {
+        return lines.into_iter().map(|l| vec![l]).collect();
+    }
+    // Text that touches the border of a small bubble is not on artwork.
+    if !is_plain(p, &lines) && !around_text(p, &lines).holds {
+        // Letters on artwork can have a wide white outline, which is no bubble.
+        let real = |part: &[ocr::Line]| {
+            in_bubble(p, part) && {
+                let around = around_text(p, part);
+                around.bubble || around.open
+            }
+        };
         for k in (1..lines.len()).rev() {
-            if in_bubble(p, &lines[..k]) || in_bubble(p, &lines[k..]) {
+            if real(&lines[..k]) || real(&lines[k..]) {
                 let rest = lines.split_off(k);
                 return vec![lines, rest];
             }
@@ -573,16 +713,35 @@ pub fn read(path: &Path, language: &str) -> Result<Vec<Block>> {
         .map(|group| {
             let all = group.iter().skip(1).fold(group[0].area, |r, l| r.union(&l.area));
             let pad = (line_height(group) * 0.2).max(2.0);
+            let text = group.iter().map(|l| l.text.trim()).collect::<Vec<_>>().join(" ");
+            let around = around_text(&p, group);
+            let short = text.split_whitespace().count() < 4;
+            let even = is_plain(&p, group) || around.bubble;
+            let burst = short && !even && WORD.is_match(&text) && bursts(&p, &padded(&p, group)).is_some();
+            let plain = even || burst;
+            // The free space in a bubble is less than 20 times the text; SCRUB on a white wall has more.
+            let alone = !even || (around.bubble && around.size > 20.0);
             Block {
-                text: group.iter().map(|l| l.text.trim()).collect::<Vec<_>>().join(" "),
+                loose: alone && short,
+                text,
                 area: part(&Pixels::new(&p, all.x - pad, all.y - pad, all.right() + pad, all.bottom() + pad)),
                 lines: Some(padded(&p, group).iter().map(part).collect()),
                 line_height: line_height(group) / h,
-                plain: is_plain(&p, group),
+                plain,
                 ..Block::default()
             }
         })
         .collect();
+    // One of the same sounds can be read wrongly: ROLE among several ROLF.
+    let texts: Vec<String> = blocks.iter().filter(|b| b.loose).map(|b| b.text.clone()).collect();
+    for block in blocks.iter_mut().filter(|b| b.loose) {
+        let times = |t: &str| texts.iter().filter(|o| *o == t).count();
+        if let Some(usual) = texts.iter().filter(|t| alike(t, &block.text)).max_by_key(|t| times(t))
+            && times(usual) > times(&block.text)
+        {
+            block.text = usual.clone();
+        }
+    }
     let original = p.clone();
     let colors: Vec<Option<Color>> = blocks.iter().map(|b| b.plain.then(|| blank(&mut p, b))).collect();
     for (block, paint) in blocks.iter_mut().zip(colors) {
@@ -652,6 +811,33 @@ mod tests {
     }
 
     #[test]
+    fn a_tight_bubble_stays_whole_and_keeps_its_border() {
+        // A small white bubble with a black border on gray art; its two lines nearly touch the border.
+        let at = |x: u32, y: u32| ((x as f64 - 150.0) / 62.0).powi(2) + ((y as f64 - 100.0) / 40.0).powi(2);
+        let bar = |x: u32, y: u32| {
+            [(78..94), (104..120)].iter().any(|r| r.contains(&y)) && (105..195).step_by(10).any(|l| (l..l + 4).contains(&x))
+        };
+        let mut p = RgbaImage::from_fn(300, 200, |x, y| {
+            let edge = at(x, y);
+            let v = if edge > 1.1 { 110 + (x % 7 * 9) as u8 } else if edge > 1.0 || bar(x, y) { 0 } else { 255 };
+            image::Rgba([v, v, v, 255])
+        });
+        let row = |text: &str, y| ocr::Line { text: text.into(), area: Rect { x: 104.0, y, w: 92.0, h: 18.0 } };
+        let lines = vec![row("YEAH,", 77.0), row("ME TOO.", 103.0)];
+        assert_eq!(separate(&p, lines).len(), 1);
+        let before = p.clone();
+        let block = Block { area: [102.0 / 300.0, 74.0 / 200.0, 96.0 / 300.0, 50.0 / 200.0], plain: true, ..Block::default() };
+        assert_eq!(blank(&mut p, &block), [255; 3]);
+        for (x, y, c) in p.enumerate_pixels() {
+            if at(x, y) > 1.0 {
+                assert_eq!(c, before.get_pixel(x, y), "the border changed at {x} {y}");
+            } else if at(x, y) < 0.8 {
+                assert_eq!(c.0[0], 255, "a letter is left at {x} {y}");
+            }
+        }
+    }
+
+    #[test]
     fn marks_on_artwork_are_not_words() {
         let block = |text: &str| Block { text: text.into(), shape: Some("art".into()), ..Block::default() };
         assert!(block("BACK THEN").wanted(true) && !block("BACK THEN").wanted(false));
@@ -676,6 +862,23 @@ mod tests {
         let texts: Vec<String> =
             group(lines).iter().map(|g| g.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join(" ")).collect();
         assert_eq!(texts, ["...why can I see it through the window?", "wait...", "Other bubble", "...what?"]);
+    }
+
+    /// How the texts of the pages in the folder PAGES are understood.
+    #[test]
+    #[ignore]
+    fn measure() {
+        let mut pages: Vec<_> = std::fs::read_dir(std::env::var("PAGES").unwrap()).unwrap().map(|f| f.unwrap().path()).collect();
+        pages.sort();
+        for page in pages {
+            let p = open(&page).unwrap();
+            println!("== {}", page.file_name().unwrap().display());
+            for g in group(look_again(&p, ocr::lines(&p, "en-US", false).unwrap(), "en-US")) {
+                let text = g.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join(" ");
+                let a = around_text(&p, &g);
+                println!("{:5} {:5} {:5} {:5} {:5.1} {} {}", is_plain(&p, &g), a.holds, a.bubble, bursts(&p, &padded(&p, &g)).is_some(), a.size, separate(&p, g).len(), text.chars().take(60).collect::<String>());
+            }
+        }
     }
 
     #[test]

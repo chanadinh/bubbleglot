@@ -40,6 +40,29 @@ pub fn styles() -> Result<Styles> {
     Ok(styles)
 }
 
+/// Free comic fonts inside the app, with every letter of its languages. They stand in for the fonts
+/// of fonts.json that a computer does not have.
+macro_rules! free {
+    ($($name:literal),*) => { [$(($name, include_bytes!(concat!("../fonts/", $name, ".ttf")) as &[u8])),*] };
+}
+static FREE: [(&str, &[u8]); 7] = free![
+    "Itim-Regular", "PatrickHand-Regular", "Mali-MediumItalic", "Bangers-Regular", "Mynerve-Regular",
+    "SedgwickAve-Regular", "Mali-Bold"
+];
+
+/// The free font for a mood, and how bold it is.
+fn free_font(mood: &str) -> (&'static str, f64) {
+    match mood {
+        "narration" => ("PatrickHand-Regular", 2.0),
+        "thought" => ("Mali-MediumItalic", 0.0),
+        "shout" | "angry" => ("Bangers-Regular", 0.0),
+        "whisper" => ("Mynerve-Regular", 0.0),
+        "nervous" | "scary" => ("SedgwickAve-Regular", 2.0),
+        "happy" => ("Mali-Bold", 0.0),
+        _ => ("Itim-Regular", 0.0),
+    }
+}
+
 static FONTS: LazyLock<fontdb::Database> = LazyLock::new(|| {
     let mut fonts = fontdb::Database::new();
     fonts.load_system_fonts();
@@ -49,6 +72,9 @@ static FONTS: LazyLock<fontdb::Database> = LazyLock::new(|| {
     // The PC version comes with a "fonts" folder next to it.
     if let Some(beside) = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("fonts"))) {
         fonts.load_fonts_dir(beside);
+    }
+    for (_, data) in FREE {
+        fonts.load_font_data(data.to_vec());
     }
     fonts
 });
@@ -96,14 +122,15 @@ impl Face {
         (capital > 0.0).then(|| Face { name: name.into(), data: data.clone(), index, squeeze, weight, small, capital })
     }
 
-    /// The mood's font if it has every letter, or else that of a similar mood, or a common one.
+    /// The mood's font if this computer has it with every letter, or else the free one for that mood.
     /// Many comic fonts were made for one language and lack letters such as ñ or ö.
     pub fn choose(styles: &Styles, mood: &str, text: &str) -> Result<Face> {
-        let similar: &[&str] = if ["shout", "angry", "scary"].contains(&mood) { &["angry", "shout"] } else { &[] };
         let own = styles.get(mood).unwrap_or(&styles["speech"]);
-        let wanted = std::iter::once(own).chain(similar.iter().chain(&["speech"]).filter_map(|m| styles.get(*m)));
+        let own = (own.font.as_str(), own.squeeze, own.weight);
+        let (free, weight) = free_font(mood);
+        // Any other font only has to have the letters.
         let fallback = ["ChalkboardSE-Regular", "ComicSansMS", "HelveticaNeue-Bold", "Arial-BoldMT", "SegoeUI-Bold"];
-        (wanted.map(|s| (s.font.as_str(), s.squeeze, s.weight)).chain(fallback.map(|f| (f, 1.0, 0.0))))
+        ([own, (free, 1.0, weight)].into_iter().chain(fallback.map(|f| (f, 1.0, 0.0))))
             .filter_map(|(name, squeeze, weight)| Face::open(name, squeeze, weight))
             .find(|face| face.has(text))
             .context("found no font with all the letters of this text")
@@ -209,6 +236,8 @@ pub struct Room<'a> {
     pub is_box: bool,
     /// On artwork: there is no bubble, so the text keeps to its old place.
     art: bool,
+    /// A sound fills its bubble, like the one before it.
+    sound: bool,
     center: (f64, f64),
     width: f64,
     height: f64,
@@ -230,7 +259,7 @@ impl<'a> Room<'a> {
             }
         }
         let mut room = Room {
-            p, color, text, others: others.to_vec(), is_box: false, art: false, center, width: 0.0, height: 0.0, ceiling, floor,
+            p, color, text, others: others.to_vec(), is_box: false, art: false, sound: false, center, width: 0.0, height: 0.0, ceiling, floor,
         };
         let (far_x, far_y) = (text.w * 1.5, text.h * 1.5);
         let up = room.reach(center, 0, -1, far_y).min(center.1 - ceiling);
@@ -269,7 +298,7 @@ impl<'a> Room<'a> {
         let wide = wide.max(text.w * 0.4).min(center.0).min(p.width() as f64 - center.0);
         let high = high.max(text.h * 0.4).min(center.1).min(p.height() as f64 - center.1);
         Room {
-            p, color: [0; 3], text, others: vec![], is_box: false, art: true, center,
+            p, color: [0; 3], text, others: vec![], is_box: false, art: true, sound: false, center,
             width: 2.0 * wide, height: 2.0 * high, ceiling: 0.0, floor: f64::INFINITY,
         }
     }
@@ -298,7 +327,9 @@ impl<'a> Room<'a> {
             return self.width;
         }
         let mut half = self.width.max(self.text.w);
-        let mut y = top;
+        // The space between the lines can touch the border.
+        let spare = if self.sound { (bottom - top) * 0.12 } else { 0.0 };
+        let (mut y, bottom) = (top + spare, bottom - spare);
         while y <= bottom {
             let at = (self.center.0, y);
             half = half.min(self.reach(at, -1, 0, half)).min(self.reach(at, 1, 0, half));
@@ -359,7 +390,7 @@ struct Placed {
 /// bubble (short, long, short), an even block in a box.
 fn layout(text: &Words, capitals: f64, room: &Room) -> Option<Vec<Placed>> {
     let n = text.words.len();
-    let (step, margin) = (capitals * 1.75, capitals * if room.art { 0.1 } else if room.is_box { 0.7 } else { 0.9 });
+    let (step, margin) = (capitals * 1.75, capitals * if room.art || room.sound { 0.1 } else if room.is_box { 0.7 } else { 0.9 });
     let line = |a, b| text.line(a, b) * capitals;
     let mut best: Option<(f64, Vec<usize>, f64)> = None;
     for count in 1..=n.min(14) {
@@ -465,14 +496,14 @@ pub fn write(
     let h = p.height() as f64;
     // Text on artwork stays as it was unless there is something to put in its place.
     let shown: Vec<&Block> =
-        blocks.iter().filter(|b| b.plain || b.new.as_deref().is_some_and(|n| !n.trim().is_empty())).collect();
+        blocks.iter().filter(|b| (b.plain && !b.loose) || b.new.as_deref().is_some_and(|n| !n.trim().is_empty())).collect();
     let rects: Vec<Rect> = shown.iter().map(|b| b.rect(&p)).collect();
     let colors: Vec<Color> = shown.iter().map(|b| if b.plain { page::blank(&mut p, b) } else { [0; 3] }).collect();
     let rooms: Vec<Room> = (0..shown.len())
         .map(|i| {
             let others: Vec<Rect> = rects.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, r)| *r).collect();
             if shown[i].plain {
-                Room::new(&p, colors[i], rects[i], &others)
+                Room { sound: shown[i].loose, ..Room::new(&p, colors[i], rects[i], &others) }
             } else {
                 Room::on_art(&p, rects[i], &others)
             }
@@ -579,6 +610,17 @@ mod tests {
         let words = "a bb ccc dd eee ff ggg hh iii jj kkk ll mmm nn".split(' ').map(String::from).collect();
         let words = Words::new(words, |s| s.len() as f64);
         layout(&words, 12.0, room).unwrap().iter().map(|l| l.text.len()).collect()
+    }
+
+    #[test]
+    fn the_free_fonts_have_every_letter() {
+        let letters = "ẮẰẲẴẶẤẦẨẪẬẾỀỂỄỆỐỒỔỖỘỚỜỞỠỢỨỪỬỮỰỲÝỶỸỴĐ ÑÜÇÃÕŒÆÄÖßÎÏÈÙ ¿¡«»…!?&-0123456789";
+        let styles = HashMap::from([("speech".to_string(), Style { font: "none".into(), squeeze: 1.0, weight: 0.0, size: 1.0 })]);
+        for mood in crate::model::MOODS {
+            let face = Face::choose(&styles, mood, letters).unwrap();
+            assert_eq!(face.name, free_font(mood).0);
+        }
+        assert!(FREE.iter().all(|f| crate::model::MOODS.iter().any(|m| free_font(m).0 == f.0)));
     }
 
     #[test]

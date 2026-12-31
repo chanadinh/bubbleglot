@@ -48,7 +48,7 @@ are included.
 | **Free space** | 8 GB | 12 GB |
 | **FLUX art cleanup** (optional) | macOS 26, 5 GB more space | 5 GB more space and a graphics card with Vulkan |
 
-Most of this is for the AI model, which takes about 6 GB of memory; the app itself is about 5 MB. With 8 GB of memory,
+Most of this is for the AI model, which takes about 6 GB of memory; the app itself is about 6 MB. With 8 GB of memory,
 choose a smaller Ollama model in Options; the translations will be simpler. You need the internet only to install,
 to update and to download models.
 
@@ -101,10 +101,9 @@ translation. It adds 2 minutes or more for each group of texts on artwork, and o
 changed. On a Mac it needs macOS 26 and 16 GB of memory; on Windows a graphics card with Vulkan, best with 6 GB
 or more.
 
-**Fonts.** Comic fonts belong to their makers, so they are not included; without them BubbleGlot uses a system
-font. When a font lacks letters of your language, it takes the font of a similar mood. The names it looks for are in [fonts.json](fonts.json). Install those, or on Windows put them in a `fonts`
-folder next to the app. To use others, save your own `fonts.json` in the app's folder: `~/Library/Application Support/BubbleGlot`
-on a Mac, `%APPDATA%\BubbleGlot` on Windows.
+**Fonts.** Free comic fonts with every letter of the seven languages are in the app, so there is nothing to install. To use
+your own, save a `fonts.json` like [this one](fonts.json) in the app's folder: `~/Library/Application Support/BubbleGlot`
+on a Mac, `%APPDATA%\BubbleGlot` on Windows. Where a font is missing, or lacks a letter, the free one is used.
 
 **Updates.** BubbleGlot looks for a new version when it opens and installs it when you close it. You can turn that
 off in Options.
@@ -133,7 +132,9 @@ Ideas, bug reports and pull requests are welcome. If BubbleGlot is useful to you
 
 ## Credits
 
-BubbleGlot is under the [MIT license](LICENSE). That does not cover the art in the pictures.
+BubbleGlot is under the [MIT license](LICENSE). That does not cover the art in the pictures, nor the fonts, which are
+free under the [SIL Open Font License](fonts/Font%20license.txt): Itim, Mali, Bangers, Patrick Hand, Mynerve and
+Sedgwick Ave.
 
 The manga page at the top is by Ringoya, used with permission; the English version is by ichigo.moe and the
 Vietnamese by BubbleGlot. The panels with the sounds are from *Give My Regards to Black Jack* by SHUHO SATO,
