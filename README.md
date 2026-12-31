@@ -33,6 +33,23 @@ page, and no page ever leaves your computer.
 
 ![The BubbleGlot window, with the original page next to the Vietnamese one](docs/window.jpg)
 
+## What you need
+
+| | Mac | Windows |
+|---|---|---|
+| **System** | macOS 14 or newer | Windows 10 (22H2) or 11, 64-bit |
+| **Computer** | Apple silicon (M1 or newer) | Graphics card with 8 GB for good speed; it works without one, but slowly |
+| **Memory** | 16 GB | 16 GB |
+| **Free space** | 8 GB | 12 GB |
+| **FLUX art cleanup** (optional) | macOS 26, 5 GB more space | 5 GB more space and a graphics card with Vulkan |
+
+Most of this is for the AI model, which takes about 6 GB of memory; the app itself is about 5 MB. With 8 GB of memory,
+choose a smaller Ollama model in Options; the translations will be simpler. You need the internet only to install,
+to update and to download models.
+
+Tested on a MacBook Air M2 with 16 GB, where a page takes about 1 to 3 minutes. The Windows column has not been tried on
+a real PC yet.
+
 ## Get started
 
 1. **Install BubbleGlot** (below).

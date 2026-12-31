@@ -27,6 +27,21 @@ truyện không bao giờ rời khỏi máy.
 
 ![Cửa sổ BubbleGlot với trang gốc bên cạnh trang tiếng Việt](docs/window.jpg)
 
+## Máy cần gì?
+
+| | Mac | Windows |
+|---|---|---|
+| **Hệ điều hành** | macOS 14 trở lên | Windows 10 (22H2) hoặc 11, bản 64-bit |
+| **Máy** | Chip Apple (M1 trở lên) | Card đồ họa 8 GB để chạy nhanh; không có vẫn chạy được nhưng chậm |
+| **RAM** | 16 GB | 16 GB |
+| **Ổ cứng trống** | 8 GB | 12 GB |
+| **FLUX vẽ lại tranh** (tùy chọn) | macOS 26, thêm 5 GB ổ cứng | thêm 5 GB ổ cứng và card đồ họa có Vulkan |
+
+Phần lớn là do model AI, chiếm khoảng 6 GB RAM; bản thân app chỉ khoảng 5 MB. Máy 8 GB RAM thì chọn model Ollama nhỏ hơn
+trong Options, bản dịch sẽ đơn giản hơn. Chỉ cần mạng khi cài đặt, cập nhật và tải model.
+
+Mình mới thử trên MacBook Air M2 16 GB. Cột Windows chưa được thử trên PC thật.
+
 ## Cài đặt
 
 1. **Cài BubbleGlot.**
