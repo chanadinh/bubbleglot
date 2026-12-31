@@ -25,6 +25,11 @@ truyện không bao giờ rời khỏi máy.
   cũng chạy ngay trên máy.
 - **Nhẹ.** Chỉ khoảng 5 MB, viết bằng Rust, không cần cài Python, tự cập nhật.
 
+**Dịch cả âm thanh.** Từ phiên bản tới, 2.5.0: âm thanh vẫn là âm thanh, bong bóng gai giữ nguyên hình, và có sẵn font
+truyện tranh miễn phí.
+
+![Hai khung tranh trước và sau khi dịch: SCRUB và ROLF thành tiếng Việt, bong bóng gai giữ nguyên hình](docs/sounds.jpg)
+
 ![Cửa sổ BubbleGlot với trang gốc bên cạnh trang tiếng Việt](docs/window.jpg)
 
 ## Máy cần gì?
@@ -77,7 +82,8 @@ Thấy hữu ích thì cho mình xin một star để nhiều người biết đ
 [README tiếng Anh](README.md).
 
 Trang manga ở đầu trang là của Ringoya, dùng khi đã được cho phép; bản tiếng Anh của ichigo.moe, bản tiếng Việt do
-BubbleGlot dịch. Hình này không thuộc giấy phép MIT của app.
+BubbleGlot dịch. Hai khung tranh có âm thanh trích từ *Give My Regards to Black Jack* của SHUHO SATO, đã được BubbleGlot
+dịch sang tiếng Việt. Các hình này không thuộc giấy phép MIT của app.
 
 Truyện trong hình cửa sổ app: [Pepper&Carrot](https://www.peppercarrot.com) tập 6 của David Revoy,
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), đã được BubbleGlot dịch sang tiếng Việt.

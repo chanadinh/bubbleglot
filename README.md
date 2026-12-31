@@ -31,6 +31,11 @@ page, and no page ever leaves your computer.
   redraws it, also on your computer.
 - **It's small.** The download is about 5 MB, written in Rust, with no Python to set up. It updates itself.
 
+**Sounds too.** From the next version, 2.5.0: sounds stay sounds, spiky bubbles keep their shape, and free comic fonts
+are included.
+
+![Two panels before and after: SCRUB and ROLF become Vietnamese sounds, and the spiky bubbles keep their shape](docs/sounds.jpg)
+
 ![The BubbleGlot window, with the original page next to the Vietnamese one](docs/window.jpg)
 
 ## What you need
@@ -131,7 +136,8 @@ Ideas, bug reports and pull requests are welcome. If BubbleGlot is useful to you
 BubbleGlot is under the [MIT license](LICENSE). That does not cover the art in the pictures.
 
 The manga page at the top is by Ringoya, used with permission; the English version is by ichigo.moe and the
-Vietnamese by BubbleGlot. The comic in the window is
+Vietnamese by BubbleGlot. The panels with the sounds are from *Give My Regards to Black Jack* by SHUHO SATO,
+changed: translated into Vietnamese by BubbleGlot. The comic in the window is
 [Pepper&Carrot](https://www.peppercarrot.com), episode 6, by David Revoy,
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), changed: translated into Vietnamese by BubbleGlot.
 
