@@ -1,5 +1,4 @@
-<p align="center"><img src="icons/icon.png" width="112" alt=""></p>
-<h1 align="center">BubbleGlot</h1>
+<p align="center"><img src="docs/banner.png" alt="BubbleGlot: comics that speak your language. Free, private, on your own computer."></p>
 <p align="center">
   English manga in, Vietnamese manga out. Free, private and on your own computer.<br>
   <a href="https://github.com/chanadinh/bubbleglot/releases/latest"><b>Download for Mac and Windows</b></a> · <a href="README.vi.md">Tiếng Việt</a>

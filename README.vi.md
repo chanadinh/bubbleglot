@@ -1,5 +1,4 @@
-<p align="center"><img src="icons/icon.png" width="112" alt=""></p>
-<h1 align="center">BubbleGlot</h1>
+<p align="center"><img src="docs/banner.png" alt="BubbleGlot: truyện tranh bằng ngôn ngữ của bạn. Miễn phí, riêng tư, chạy trên máy của bạn."></p>
 <p align="center">
   Dịch truyện tranh từ tiếng Anh sang tiếng Việt, miễn phí, ngay trên máy của bạn.<br>
   <a href="https://github.com/chanadinh/bubbleglot/releases/latest"><b>Tải về cho Mac và Windows</b></a> · <a href="README.md">English</a>
