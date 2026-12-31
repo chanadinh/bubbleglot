@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BubbleGlot: comics that speak your language</title>
+<meta name="description" content="Translate English manga and comics into your language, lettered right into the bubbles. Free, private and on your own Mac or Windows PC.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="BubbleGlot: comics that speak your language">
+<meta property="og:description" content="Translate English manga and comics into your language, lettered right into the bubbles. Free, private and on your own Mac or Windows PC.">
+<meta property="og:url" content="https://chanadinh.github.io/bubbleglot/">
+<meta property="og:image" content="https://chanadinh.github.io/bubbleglot/social.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://chanadinh.github.io/bubbleglot/">
+<link rel="alternate" hreflang="en" href="https://chanadinh.github.io/bubbleglot/">
+<link rel="alternate" hreflang="vi" href="https://chanadinh.github.io/bubbleglot/vi.html">
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="top">
+  <header class="in bar">
+    <a class="name" href="./"><img src="icon.png" width="36" height="36" alt="">BubbleGlot</a>
+    <a href="https://github.com/chanadinh/bubbleglot">GitHub</a>
+    <a href="vi.html" lang="vi">Tiếng Việt</a>
+  </header>
+  <div class="in hero">
+    <div>
+      <h1>Comics that speak your language</h1>
+      <p class="lead">BubbleGlot translates English manga and letters it right back into the bubbles. It’s free, and no page leaves your computer.</p>
+      <div class="mac"><a class="get" href="https://github.com/chanadinh/bubbleglot/releases/latest/download/BubbleGlot-Mac.dmg">Download for Mac</a><p class="small">Apple silicon, macOS 14 or newer. <a href="https://github.com/chanadinh/bubbleglot/releases/latest/download/BubbleGlot-Setup.exe" data-choose="win">Get it for Windows</a></p></div>
+      <div class="win"><a class="get" href="https://github.com/chanadinh/bubbleglot/releases/latest/download/BubbleGlot-Setup.exe">Download for Windows</a><p class="small">Windows 10 or 11. <a href="https://github.com/chanadinh/bubbleglot/releases/latest/download/BubbleGlot-Mac.dmg" data-choose="mac">Get it for Mac</a></p></div>
+      <p class="small phone" hidden>BubbleGlot runs on a computer, so open this page there to install it.</p>
+    </div>
+    <figure class="compare">
+      <div class="layer"><span class="tag">Vietnamese</span></div>
+      <div class="layer first"><span class="tag">English</span></div>
+      <div class="grip"></div>
+      <input type="range" min="0" max="100" value="50" aria-label="Drag to compare the English page with the Vietnamese one">
+    </figure>
+  </div>
+</div>
+<main>
+<section>
+  <div class="in">
+    <h2>What it does</h2>
+    <div class="panels">
+      <article class="panel wide">
+        <div><h3>You have the last word</h3><p>Every line of the page is listed next to it. Change the words or the font, drag a text somewhere else, or keep the original. If something was missed, draw around it.</p></div>
+        <img src="window.jpg" width="1280" height="818" alt="The BubbleGlot window: the original page, the Vietnamese one and the list of lines" loading="lazy">
+      </article>
+      <article class="panel"><h3>It sounds like people talking</h3><p>It works out who speaks to whom first: tớ/cậu or anh/em, tú or usted, du or Sie.</p></article>
+      <article class="panel"><h3>It remembers the story</h3><p>Names and the way people address each other carry on into the next chapter.</p></article>
+      <article class="panel"><h3>It learns your style</h3><p>Correct a bubble, and later pages follow your wording.</p></article>
+      <article class="panel wide">
+        <div><h3>Sounds stay sounds</h3><p>SCRUB and ROLF get their own words and their own lettering. Spiky bubbles keep their shape.</p></div>
+        <img src="sounds.jpg" width="1322" height="1016" alt="Two panels before and after: SCRUB and ROLF have become Vietnamese sounds" loading="lazy">
+      </article>
+      <article class="panel half"><h3>Seven languages</h3><p>Vietnamese, Indonesian, Spanish, Brazilian Portuguese, French, German and Italian. Vietnamese is tuned the most; the others are new.</p></article>
+      <article class="panel half"><h3>Nothing to pay, nothing to sign up for</h3><p>The AI runs on your computer. There is no account, no API key and no cost per page.</p></article>
+    </div>
+  </div>
+</section>
+<section id="start">
+  <div class="in">
+    <h2>Get started</h2>
+    <div class="os" role="group" aria-label="Mac / Windows" hidden><button type="button" data-choose="mac">Mac</button><button type="button" data-choose="win">Windows</button></div>
+    <ol class="steps">
+      <li>
+        <h3>Install BubbleGlot</h3>
+        <div class="mac"><p>Open <a href="https://github.com/chanadinh/bubbleglot/releases/latest/download/BubbleGlot-Mac.dmg">BubbleGlot-Mac.dmg</a> and drag the app to Applications. Apple has not checked the app, so macOS stops it the first time: click Done, open System Settings &gt; Privacy &amp; Security and click Open Anyway.</p><p>Or paste this into Terminal, which installs and opens it in one go:</p><div class="code"><pre>curl -fL https://github.com/chanadinh/bubbleglot/releases/latest/download/BubbleGlot-Mac.zip -o /tmp/BubbleGlot.zip &amp;&amp; ditto -x -k /tmp/BubbleGlot.zip /Applications &amp;&amp; open /Applications/BubbleGlot.app</pre><button type="button" data-done="Copied">Copy</button></div></div>
+        <div class="win"><p>Run <a href="https://github.com/chanadinh/bubbleglot/releases/latest/download/BubbleGlot-Setup.exe">BubbleGlot-Setup.exe</a>. It needs no administrator password. The app is not signed, so if Windows warns you, choose More info, then Run anyway.</p></div>
+      </li>
+      <li>
+        <h3>Get the AI model</h3>
+        <p>Install <a href="https://ollama.com/download">Ollama</a>, then paste these two lines into <span class="mac">Terminal</span><span class="win">PowerShell</span>. The model is about 6 GB. Any other Ollama model works too; choose it in Options.</p>
+        <div class="code"><pre>ollama pull hf.co/llmfan46/Qwen3.5-9B-Ultra-Uncensored-Heretic-GGUF:Q4_K_M
+ollama cp hf.co/llmfan46/Qwen3.5-9B-Ultra-Uncensored-Heretic-GGUF:Q4_K_M heretic</pre><button type="button" data-done="Copied">Copy</button></div>
+      </li>
+      <li>
+        <h3>Drop in a folder</h3>
+        <p>Choose your language, drop in a folder of PNG, JPG or WebP pages and press Translate. The result goes into a new folder next to yours, and your originals are never changed.</p>
+      </li>
+    </ol>
+  </div>
+</section>
+<section>
+  <div class="in">
+    <h2>What you need</h2>
+    <table>
+      <thead><tr><td></td><th scope="col">Mac</th><th scope="col">Windows</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">System</th><td>macOS 14 or newer</td><td>Windows 10 (22H2) or 11, 64-bit</td></tr>
+        <tr><th scope="row">Computer</th><td>Apple silicon (M1 or newer)</td><td>Graphics card with 8 GB for good speed; slow without one</td></tr>
+        <tr><th scope="row">Memory</th><td>16 GB</td><td>16 GB</td></tr>
+        <tr><th scope="row">Free space</th><td>8 GB</td><td>12 GB</td></tr>
+      </tbody>
+    </table>
+    <p class="note">On a MacBook Air M2 with 16 GB, a page takes about 1 to 3 minutes. The Windows version has not been tried on many PCs yet, so please <a href="https://github.com/chanadinh/bubbleglot/issues">tell me how it goes</a>.</p>
+  </div>
+</section>
+</main>
+<footer>
+  <div class="in">
+    <p>BubbleGlot is open source under the <a href="https://github.com/chanadinh/bubbleglot/blob/main/LICENSE">MIT license</a>. AI makes mistakes, so read the pages before you share them, and please use it for comics that you have the right to translate.</p>
+    <p>The page at the top is by Ringoya, used with permission; English version by ichigo.moe, Vietnamese by BubbleGlot. The other panels are from <i>Give My Regards to Black Jack</i> by SHUHO SATO, changed: translated into Vietnamese by BubbleGlot. The art is not covered by the MIT license. Headings are set in Itim, under the SIL Open Font License.</p>
+  </div>
+</footer>
+<script src="site.js"></script>
+</body>
+</html>
