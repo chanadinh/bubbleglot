@@ -33,7 +33,7 @@ page, and no page ever leaves your computer.
   redraws it, also on your computer.
 - **It's small.** The download is about 6 MB, written in Rust, with no Python to set up. It updates itself.
 
-**Sounds too.** From the next version, 2.5.0: sounds stay sounds, spiky bubbles keep their shape, and free comic fonts
+**Sounds too.** New in 2.5.0: sounds stay sounds, spiky bubbles keep their shape, and free comic fonts
 are included.
 
 ![Two panels before and after: SCRUB and ROLF become Vietnamese sounds, and the spiky bubbles keep their shape](docs/sounds.jpg)

@@ -27,7 +27,7 @@ truyện không bao giờ rời khỏi máy.
   cũng chạy ngay trên máy.
 - **Nhẹ.** Chỉ khoảng 6 MB, viết bằng Rust, không cần cài Python, tự cập nhật.
 
-**Dịch cả âm thanh.** Từ phiên bản tới, 2.5.0: âm thanh vẫn là âm thanh, bong bóng gai giữ nguyên hình, và có sẵn font
+**Dịch cả âm thanh.** Mới từ bản 2.5.0: âm thanh vẫn là âm thanh, bong bóng gai giữ nguyên hình, và có sẵn font
 truyện tranh miễn phí.
 
 ![Hai khung tranh trước và sau khi dịch: SCRUB và ROLF thành tiếng Việt, bong bóng gai giữ nguyên hình](docs/sounds.jpg)

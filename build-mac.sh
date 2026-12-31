@@ -28,5 +28,5 @@ cat > "$app/Contents/Info.plist" <<P
 </dict></plist>
 P
 codesign --force --sign - "$app"
-(cd dist && rm -f BubbleGlot-Mac.zip && ditto -c -k --keepParent "BubbleGlot.app" BubbleGlot-Mac.zip)
+(cd dist && rm -f BubbleGlot-Mac.zip && ditto -c -k --norsrc --noextattr --keepParent "BubbleGlot.app" BubbleGlot-Mac.zip)
 echo "Built $app"
