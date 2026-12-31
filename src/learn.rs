@@ -51,6 +51,11 @@ impl Memory {
     }
 }
 
+/// Folders such as Downloads hold all kinds of comics, not the chapters of one series.
+pub fn is_loose(folder: &Path) -> bool {
+    [dirs::home_dir(), dirs::download_dir(), dirs::desktop_dir(), dirs::document_dir()].iter().flatten().any(|l| l == folder)
+}
+
 fn words(text: &str) -> HashSet<String> {
     static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new("[a-z']+").unwrap());
     let text = text.to_lowercase();
@@ -119,8 +124,7 @@ impl Memory {
 
     /// Learned lines that fit this page: same series, taught on purpose, or similar.
     pub fn closest(&self, folder: &Path, texts: &[&str], most: usize) -> Result<Vec<Edit>> {
-        let loose = [dirs::home_dir(), dirs::download_dir(), dirs::desktop_dir(), dirs::document_dir()];
-        let series = folder.parent().filter(|p| !loose.iter().flatten().any(|l| l == p));
+        let series = folder.parent().filter(|p| !is_loose(p));
         let page: Vec<_> = texts.iter().map(|t| words(t)).collect();
         let mut scored: Vec<(f64, usize, Edit)> = vec![];
         for (number, edit) in self.load()?.into_iter().enumerate().filter(|e| e.1.language == self.language.code) {

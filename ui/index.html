@@ -11,6 +11,7 @@
   <button id="large" aria-pressed="false">Large Page</button>
   <button id="again">Translate Page Again</button>
   <button id="reveal">Show File</button>
+  <button id="open-story">Story</button>
   <button id="open-options">Options</button>
   <button id="restart" hidden></button>
   <button id="go" class="main">Translate</button>
@@ -67,6 +68,18 @@
     <label class="check"><input type="checkbox" id="updates"> Update automatically</label>
     <p class="row"><button type="button" id="find-update">Check for Updates</button><span class="small" id="update-status" role="status"></span></p>
     <p class="row end"><button class="main" id="close-options">Done</button></p>
+  </form>
+</dialog>
+<dialog id="story">
+  <form method="dialog">
+    <h2>Story</h2>
+    <p class="small">What BubbleGlot remembers about these pages. It goes with every page, and on into the next chapter of the same series.</p>
+    <label for="people">Who says what to whom, one per line</label>
+    <textarea id="people" rows="5" spellcheck="false"></textarea>
+    <label for="names">Names that stay as they are, with commas</label>
+    <textarea id="names" rows="3" spellcheck="false"></textarea>
+    <p class="small">BubbleGlot finds the names while it translates. Take out a wrong one and it will not come back.</p>
+    <p class="row end"><button value="no">Cancel</button><button value="yes" class="main">Save</button></p>
   </form>
 </dialog>
 <dialog id="ask">

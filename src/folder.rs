@@ -6,6 +6,7 @@ use crate::{
     letter::{self, Styles},
     model::{self, Settings},
     page::{self, Block, Draft},
+    story::{self, Story},
 };
 use anyhow::{Context, Result, bail};
 use std::{
@@ -44,7 +45,7 @@ impl Page {
 }
 
 /// Sorts page2 before page10.
-fn natural(path: &Path) -> Vec<(u8, u64, String)> {
+pub fn natural(path: &Path) -> Vec<(u8, u64, String)> {
     let name = path.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
     let mut parts: Vec<(u8, u64, String)> = vec![];
     let mut rest = name.as_str();
@@ -103,10 +104,21 @@ pub fn translate(
         let texts: Vec<&str> = spoken.iter().map(|b| b.text.as_str()).collect();
         let learned = memory.closest(page.source.parent().unwrap_or(Path::new("")), &texts, 8)?;
         let count = spoken.len();
-        let said = model::translate(settings, &spoken, &learned, stop, |n| progress(n, count))?;
-        for (block, (new, mood)) in blocks.iter_mut().filter(|b| b.wanted(settings.outside)).zip(said) {
+        let language = settings.language();
+        let mut story = Story::load(page, language);
+        // Signs have names as well, but the sounds do not.
+        let lines: Vec<&str> = spoken.iter().filter(|b| !b.loose).map(|b| b.text.as_str()).collect();
+        // Without the names, the page can still be translated.
+        let found = model::find_names(settings, &lines, stop).unwrap_or_default();
+        story.add_names(&found, &lines);
+        let known = model::Known { names: story.names_in(&texts), people: story.people.clone(), before: story::before(page, language) };
+        let said = model::translate(settings, &spoken, &learned, &known, stop, |n| progress(n, count))?;
+        if story != Story::default() {
+            story.save(page)?;
+        }
+        for (block, model::Said { new, mood, speaker }) in blocks.iter_mut().filter(|b| b.wanted(settings.outside)).zip(said) {
             block.draft = Some(Draft { new: new.clone(), mood: mood.clone() });
-            (block.new, block.mood) = (Some(new), Some(mood));
+            (block.new, block.mood, block.speaker) = (Some(new), Some(mood), speaker);
         }
     }
     let report = letter::write(&page.source, &blocks, &page.result, styles, None)?;

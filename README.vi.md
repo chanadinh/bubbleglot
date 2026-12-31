@@ -14,6 +14,8 @@ truyện không bao giờ rời khỏi máy.
 
 - **Thoại tự nhiên.** AI xác định ai đang nói với ai trước rồi mới dịch, nên biết chọn tớ/cậu, tao/mày hay anh/em. Bạn có thể
   tả nhân vật bằng một câu ngắn.
+- **Nhớ cốt truyện.** App tự tìm và giữ nguyên tên riêng, sang chương sau vẫn nhớ. Chỉ cần ghi một lần trong mục Story ai
+  xưng hô với ai thế nào, ví dụ "Saito to the old director: cháu/bác", là trang nào cũng dịch theo.
 - **Học theo văn phong của bạn.** Sửa một câu thoại, các trang sau sẽ dịch theo cách đó. App cũng học được từ những
   trang bạn đã dịch sẵn.
 - **Dịch được cả truyện 18+.** Các công cụ dịch online thường từ chối hoặc nói giảm thoại người lớn. Model gợi ý không bị

@@ -9,6 +9,7 @@ use manga::{
     model::{self, Settings},
     page::{Block, Draft},
     update::{self, Ready},
+    story::Story,
 };
 use serde::Serialize;
 use std::{
@@ -288,6 +289,21 @@ fn forget(app: Shared) -> Answer<()> {
     trash::delete(memory().file).map_err(|e| e.to_string())
 }
 
+/// What is remembered about the open pages.
+#[tauri::command(async)]
+fn story(app: Shared) -> Answer<Story> {
+    Ok(Story::load(&app.page(0)?, Settings::load().language()))
+}
+
+#[tauri::command(async)]
+fn save_story(people: Vec<String>, names: Vec<String>, app: Shared) -> Answer<()> {
+    let _work = Work::start(&app)?;
+    let page = app.page(0)?;
+    let mut story = Story::load(&page, Settings::load().language());
+    story.correct(&people, &names);
+    story.save(&page).map_err(said)
+}
+
 #[tauri::command]
 fn languages() -> &'static [Language] {
     &language::ALL
@@ -363,7 +379,7 @@ fn main() {
             _ => {}
         })
         .invoke_handler(tauri::generate_handler![
-            open_folder, pick_folder, pick_text, bubbles, translate, stop, apply, learn, learned, forget, settings, languages,
+            open_folder, pick_folder, pick_text, bubbles, translate, stop, apply, learn, learned, forget, settings, languages, story, save_story,
             save_settings, models, reveal, flux_missing, get_flux,
             version, find_update, restart
         ])

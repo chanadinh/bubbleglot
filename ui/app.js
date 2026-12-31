@@ -20,7 +20,7 @@ function show() {
   $("reveal").disabled = !page?.done;
   for (const id of ["choose", "choose-first", "learn-text"]) $(id).disabled = !!busy;
   for (const list of document.querySelectorAll(".language")) list.disabled = !!busy;
-  $("learn-pages").disabled = !!busy || !pages.length;
+  $("learn-pages").disabled = $("open-story").disabled = !!busy || !pages.length;
   $("forget").disabled = !!busy || $("count").textContent === "0";
   $("restart").disabled = !!busy;
   $("pages").replaceChildren(...pages.map((p, i) => {
@@ -319,6 +319,20 @@ $("open-options").onclick = () => {
   findModels();
   $("options").showModal();
 };
+$("open-story").onclick = async () => {
+  const story = await invoke("story").catch((e) => { tell("Could not open the story", e); });
+  if (!story) return;
+  $("people").value = story.people.join("\n");
+  $("people").placeholder = language().people;
+  $("names").value = story.names.join(", ");
+  $("story").returnValue = "";
+  $("story").showModal();
+};
+$("story").addEventListener("close", async () => {
+  if ($("story").returnValue !== "yes") return;
+  const people = $("people").value.split("\n"), names = $("names").value.split(/[,\n]/);
+  await invoke("save_story", { people, names }).then(() => status("Saved"), (e) => tell("Could not save the story", e));
+});
 $("address").onchange = async () => { await keepSettings(); findModels(); };
 $("options").addEventListener("close", async () => { await keepSettings(); show(); });
 

@@ -20,6 +20,8 @@ page, and no page ever leaves your computer.
 
 - **It sounds like people talking.** Is it tớ/cậu or anh/em, tú or usted, du or Sie? The model first works out who
   speaks to whom, and you can describe the characters in one line.
+- **It remembers the story.** Names are found and kept, also in the next chapter. Write once under Story who talks how
+  to whom, such as "Saito to the old director: cháu/bác", and it goes with every page.
 - **It learns your style.** Correct a bubble and later pages follow your wording. It can also learn from pages you
   already translated.
 - **Mature (18+) comics too.** Online translators often refuse or soften adult dialogue. The suggested model is

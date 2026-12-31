@@ -19,6 +19,7 @@ pub struct Language {
     pub usual: &'static str,
     /// Examples for the window.
     pub notes: &'static str,
+    pub people: &'static str,
     pub line: &'static str,
 }
 
@@ -28,6 +29,7 @@ pub static ALL: [Language; 7] = [
         advice: "Use particles such as đấy, nhé, mà, à, hả where natural. Never use 'bạn' for 'you'.",
         usual: "friends and classmates call each other tớ/cậu.",
         notes: "two classmates, tớ/cậu. The teacher says thầy/em.",
+        people: "Saito, a young doctor, to the old director: cháu/bác\nSaito to his friend: tớ/cậu",
         line: "Are you okay? = Có sao không?",
     },
     Language {
@@ -35,6 +37,7 @@ pub static ALL: [Language; 7] = [
         advice: "Use relaxed everyday Indonesian, with particles such as sih, dong, kok, deh where natural. Never use 'Anda' among friends. 'Ladies and gentlemen' is 'Hadirin sekalian'.",
         usual: "friends and classmates call each other aku/kamu.",
         notes: "two close friends, gue/lo. The teacher says Bapak.",
+        people: "Saito, a young doctor, to the old director: saya/Bapak\nSaito to his friend: gue/lo",
         line: "Are you okay? = Kamu nggak apa-apa?",
     },
     Language {
@@ -42,6 +45,7 @@ pub static ALL: [Language; 7] = [
         advice: "Use natural spoken Spanish that readers in every country understand. Open questions with ¿ and exclamations with ¡.",
         usual: "friends and classmates call each other tú, and a group is ustedes.",
         notes: "two classmates, tú. They call the king usted.",
+        people: "Saito, a young doctor, to the old director: usted\nSaito to his friend: tú",
         line: "Are you okay? = ¿Estás bien?",
     },
     Language {
@@ -49,6 +53,7 @@ pub static ALL: [Language; 7] = [
         advice: "Use natural spoken Brazilian Portuguese, with words such as né, tá, a gente where natural.",
         usual: "friends and classmates call each other você.",
         notes: "two classmates, você. They call the king Vossa Majestade.",
+        people: "Saito, a young doctor, to the old director: o senhor\nSaito to his friend: você",
         line: "Are you okay? = Você tá bem?",
     },
     Language {
@@ -56,6 +61,7 @@ pub static ALL: [Language; 7] = [
         advice: "Use natural spoken French, with 'on' for 'we' where natural.",
         usual: "friends and classmates call each other tu.",
         notes: "two classmates, tu. They say vous to the teacher.",
+        people: "Saito, a young doctor, to the old director: vous\nSaito to his friend: tu",
         line: "Are you okay? = Ça va ?",
     },
     Language {
@@ -63,6 +69,7 @@ pub static ALL: [Language; 7] = [
         advice: "Use natural spoken German, with particles such as doch, mal, ja, denn where natural.",
         usual: "friends and classmates call each other du.",
         notes: "two classmates, du. They say Sie to the teacher.",
+        people: "Saito, a young doctor, to the old director: Sie\nSaito to his friend: du",
         line: "Are you okay? = Alles okay?",
     },
     Language {
@@ -70,6 +77,7 @@ pub static ALL: [Language; 7] = [
         advice: "Use natural spoken Italian, with words such as dai, mica, ma where natural.",
         usual: "friends and classmates call each other tu.",
         notes: "two classmates, tu. They say Lei to the teacher.",
+        people: "Saito, a young doctor, to the old director: Lei\nSaito to his friend: tu",
         line: "Are you okay? = Tutto bene?",
     },
 ];

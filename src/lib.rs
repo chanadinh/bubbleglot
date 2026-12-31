@@ -10,6 +10,7 @@ pub mod ocr;
 pub mod page;
 pub mod repair;
 mod sounds;
+pub mod story;
 pub mod tools;
 pub mod update;
 

@@ -61,6 +61,9 @@ pub struct Block {
     pub loose: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mood: Option<String>,
+    /// Who says it to whom, as far as the model could tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub new: Option<String>,
     /// What the model wrote, to tell which lines were corrected.

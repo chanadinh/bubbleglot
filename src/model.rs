@@ -3,7 +3,7 @@ use crate::{
     language::{self, Language},
     learn::Edit,
     page::Block,
-    sounds,
+    sounds, story,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use regex::Regex;
@@ -111,8 +111,58 @@ pub fn unload(settings: &Settings) {
     let _ = agent(Duration::from_secs(20)).post(settings.url("/api/generate")).send_json(body);
 }
 
-fn prompt(blocks: &[&Block], learned: &[Edit], notes: &str, language: &Language) -> String {
+/// What is known about the story so far.
+#[derive(Clone, Debug, Default)]
+pub struct Known {
+    /// Names on this page.
+    pub names: Vec<String>,
+    /// Who says what to whom, one pair in each.
+    pub people: Vec<String>,
+    /// How the page before ended.
+    pub before: Vec<Line>,
+}
+
+/// A line of an earlier page.
+#[derive(Clone, Debug, Default)]
+pub struct Line {
+    pub english: String,
+    pub new: String,
+    pub speaker: String,
+}
+
+/// A translated line.
+#[derive(Clone, Debug, Default)]
+pub struct Said {
+    pub new: String,
+    pub mood: String,
+    pub speaker: Option<String>,
+}
+
+/// Asks for the names in these lines. In comics everything is in capitals, so names do not stand out,
+/// and a small model takes one for a word and translates it.
+pub fn find_names(settings: &Settings, lines: &[&str], stop: &AtomicBool) -> Result<Vec<String>> {
+    #[derive(Deserialize)]
+    struct Names {
+        names: Vec<String>,
+    }
+    if lines.is_empty() {
+        return Ok(vec![]);
+    }
+    let question = format!(
+        "List the names in these lines from one page of a comic: names of people, animals, places, schools, hospitals \
+         and companies. No ordinary words, no titles such as doctor, no exclamations. The list can be empty.\n\n{}",
+        lines.join("\n")
+    );
+    let format = json!({
+        "type": "object", "required": ["names"],
+        "properties": {"names": {"type": "array", "maxItems": 10, "items": {"type": "string"}}}});
+    let answer = chat(settings, question, format, 0.0, stop, |answer| answer.chars().count() < 600)?;
+    Ok(serde_json::from_str::<Names>(&answer)?.names)
+}
+
+fn prompt(blocks: &[&Block], learned: &[Edit], known: &Known, notes: &str, language: &Language) -> String {
     let Language { name, advice, usual, .. } = language;
+    let calm = |text: &str| story::calm(text, &known.names);
     // Short instructions work best: with more rules and examples, small models
     // copied the examples into the page.
     let mut out = format!(
@@ -128,7 +178,7 @@ fn prompt(blocks: &[&Block], learned: &[Edit], notes: &str, language: &Language)
                 None | Some("speech" | "narration") => String::new(),
                 Some(mood) => format!(" [{mood}]"),
             };
-            out += &format!("- {} -> {}{mood}\n", e.english, e.translation);
+            out += &format!("- {} -> {}{mood}\n", calm(&e.english), calm(&e.translation));
         }
     }
     // After the examples, so that these notes win where the two disagree.
@@ -137,6 +187,20 @@ fn prompt(blocks: &[&Block], learned: &[Edit], notes: &str, language: &Language)
         "Keep the names of people and places as they are in English, unless the notes say \
          otherwise. Notes on who is talking and how: {notes}\n"
     );
+    if !known.names.is_empty() {
+        out += &format!("Names on this page, to keep as they are: {}.\n", known.names.join(", "));
+    }
+    if !known.before.is_empty() {
+        out += "The page before ended like this. Do not translate it again; the same people keep the same pronouns:\n";
+        for line in &known.before {
+            let who = if line.speaker.is_empty() { String::new() } else { format!(" ({})", line.speaker) };
+            out += &format!("- {} -> {}{who}\n", calm(&line.english), calm(&line.new));
+        }
+    }
+    // Last, so that it wins over the page before.
+    if !known.people.is_empty() {
+        out += &format!("In this story, always, as I/you:\n- {}\n", known.people.join("\n- "));
+    }
     // Naming the speaker and the meaning first gives clearly better translations.
     out += &format!(
         "For each line first write speaker (who talks to whom, and the pronouns they use in \
@@ -148,7 +212,7 @@ fn prompt(blocks: &[&Block], learned: &[Edit], notes: &str, language: &Language)
     let lines: Vec<String> = blocks.iter().enumerate().map(|(i, b)| {
             // Without this, a small model takes SCRUB for something that is said.
             let kind = if b.loose { "[not in a bubble: a sound or a sign] " } else { "" };
-            format!("{}. {kind}{}", i + 1, b.text)
+            format!("{}. {kind}{}", i + 1, calm(&b.text))
         })
         .collect();
     out + &lines.join("\n")
@@ -166,23 +230,23 @@ fn check_mood(mood: &str, new: &str, shape: &str, loud: bool) -> String {
 
 /// The new words and the mood for each block. `progress` gets the number of lines done.
 pub fn translate(
-    settings: &Settings, blocks: &[&Block], learned: &[Edit], stop: &AtomicBool, mut progress: impl FnMut(usize),
-) -> Result<Vec<(String, String)>> {
+    settings: &Settings, blocks: &[&Block], learned: &[Edit], known: &Known, stop: &AtomicBool, mut progress: impl FnMut(usize),
+) -> Result<Vec<Said>> {
     // Known sounds need no model, unless the reader once wrote another one.
-    let known = |b: &Block| {
+    let sound = |b: &Block| {
         if own_line(learned, b) { None } else { sounds::find(&b.text, b.loose, settings.language()) }
     };
-    let sounds: Vec<Option<String>> = blocks.iter().map(|b| known(b)).collect();
+    let sounds: Vec<Option<String>> = blocks.iter().map(|b| sound(b)).collect();
     let lines: Vec<&Block> = blocks.iter().zip(&sounds).filter(|(_, s)| s.is_none()).map(|(b, _)| *b).collect();
     let first = blocks.len() - lines.len();
     let mut said = if lines.is_empty() {
         vec![]
     } else {
-        translate_lines(settings, &lines, learned, stop, |n| progress(first + n))?
+        translate_lines(settings, &lines, learned, known, stop, |n| progress(first + n))?
     }
     .into_iter();
     let usual = usual_height(blocks);
-    let sound = |b: &Block, new| (new, if is_loud(b, usual) { "shout" } else { "speech" }.to_string());
+    let sound = |b: &Block, new| Said { new, mood: if is_loud(b, usual) { "shout" } else { "speech" }.into(), speaker: None };
     Ok((blocks.iter().zip(sounds)).map(|(b, s)| s.map_or_else(|| said.next().unwrap(), |s| sound(b, s))).collect())
 }
 
@@ -209,8 +273,8 @@ fn is_loud(block: &Block, usual: f64) -> bool {
 }
 
 fn translate_lines(
-    settings: &Settings, blocks: &[&Block], learned: &[Edit], stop: &AtomicBool, mut progress: impl FnMut(usize),
-) -> Result<Vec<(String, String)>> {
+    settings: &Settings, blocks: &[&Block], learned: &[Edit], known: &Known, stop: &AtomicBool, mut progress: impl FnMut(usize),
+) -> Result<Vec<Said>> {
     let (count, language) = (blocks.len(), settings.language());
     let text = json!({"type": "string"});
     let format = json!({
@@ -225,7 +289,7 @@ fn translate_lines(
     let answer = loop {
         // Now and then a model gets stuck and writes one line into every bubble. Then it starts over.
         let mut is_stuck = false;
-        let answer = chat(settings, prompt(blocks, learned, &settings.notes, language), format.clone(), 0.3, stop, |answer| {
+        let answer = chat(settings, prompt(blocks, learned, known, &settings.notes, language), format.clone(), 0.3, stop, |answer| {
             progress(answer.matches("\"mood\"").count());
             is_stuck = stuck(answer, blocks);
             !is_stuck
@@ -251,11 +315,16 @@ fn translate_lines(
     // A sound can be the same in English.
     let words: Vec<usize> = (0..blocks.len()).filter(|i| !heard.contains(i)).collect();
     let (lines, mut rest): (Vec<&Block>, Vec<_>) = words.iter().map(|&i| (blocks[i], said[i].clone())).unzip();
-    let result = no_english(settings, &lines, learned, &mut rest, stop);
+    let result = no_english(settings, &lines, learned, &known.names, &mut rest, stop)
+        .and_then(|()| keep_names(settings, &lines, learned, &known.names, &mut rest, stop));
     words.into_iter().zip(rest).for_each(|(i, line)| said[i] = line);
     match result {
         Err(_) if stop.load(Ordering::Relaxed) => bail!("stopped"),
-        _ => Ok(said),
+        _ => {
+            let mut speakers = speakers(&answer).into_iter();
+            let mut next = || speakers.next().filter(|s| !s.is_empty());
+            Ok(said.into_iter().map(|(new, mood)| Said { new, mood, speaker: next() }).collect())
+        }
     }
 }
 
@@ -317,10 +386,10 @@ fn chat(settings: &Settings, question: String, format: Value, temperature: f64, 
 
 #[derive(Deserialize)]
 struct Answer {
-    translations: Vec<Said>,
+    translations: Vec<Entry>,
 }
 #[derive(Deserialize)]
-struct Said {
+struct Entry {
     translation: String,
     mood: String,
 }
@@ -410,7 +479,7 @@ fn left_over(english: &str, translation: &str, known: &str, language: &Language)
 
 /// Names in ordinary sentences: a capital letter in the middle, among small words. In a title such as
 /// "The Potion Contest" every word has one, so that says nothing.
-fn names(english: &str) -> Vec<String> {
+fn plain_names(english: &str) -> Vec<String> {
     static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{L}[\p{L}'’]*").unwrap());
     static PART: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^.!?…]+").unwrap());
     let mut found = vec![];
@@ -442,26 +511,62 @@ struct Word {
     translation: String,
 }
 
+/// Who says each line of an answer to whom.
+fn speakers(answer: &str) -> Vec<String> {
+    let answer: Value = serde_json::from_str(answer).unwrap_or_default();
+    let lines = answer["translations"].as_array().into_iter().flatten();
+    lines.map(|l| l["speaker"].as_str().unwrap_or("").trim().to_string()).collect()
+}
+
+/// Has lines written again in which a name got lost, because the model took it for a word.
+fn keep_names(
+    settings: &Settings, blocks: &[&Block], learned: &[Edit], names: &[String], said: &mut [(String, String)], stop: &AtomicBool,
+) -> Result<()> {
+    // The reader may have their own word for a name.
+    let own = |name: &str| story::has(&settings.notes, name) || learned.iter().any(|e| story::has(&e.english, name) && !story::has(&e.translation, name));
+    let mut lost: Vec<(usize, &String)> = vec![];
+    for (i, (block, line)) in blocks.iter().zip(said.iter()).enumerate() {
+        lost.extend(names.iter().filter(|n| story::has(&block.text, n) && !story::has(&line.0, n) && !own(n)).map(|n| (i, n)));
+    }
+    if lost.is_empty() {
+        return Ok(());
+    }
+    let name = settings.language().name;
+    let mut question = format!(
+        "In these {name} comic lines a name was translated by mistake or left out. Write each line again in {name}, \
+         with the name exactly as given, and change nothing else.\n"
+    );
+    for (n, (i, lost)) in lost.iter().enumerate() {
+        question += &format!("\n{}. Name: {lost}\nEnglish line: {}\n{name} line: {}\n", n + 1, story::calm(&blocks[*i].text, names), story::calm(&said[*i].0, names));
+    }
+    let count = lost.len();
+    let format = json!({
+        "type": "object", "required": ["lines"],
+        "properties": {"lines": {"type": "array", "minItems": count, "maxItems": count, "items": {"type": "string"}}}});
+    let answer = chat(settings, question, format, 0.0, stop, |answer| answer.chars().count() < 400 * count + 400)?;
+    #[cfg(test)]
+    println!("{answer}");
+    let answer: Value = serde_json::from_str(&answer).unwrap_or_default();
+    for ((i, name), new) in lost.into_iter().zip(answer["lines"].as_array().into_iter().flatten()) {
+        let new = new.as_str().unwrap_or("").trim().to_uppercase();
+        if story::has(&new, name) && new.chars().count() < said[i].0.chars().count() * 2 + 20 {
+            said[i].0 = new;
+        }
+    }
+    Ok(())
+}
+
 /// Asks about possible sounds once more, on their own: among the lines of a page, a small model
 /// makes a sentence out of them. Returns which lines were sounds.
 fn hear(
     settings: &Settings, blocks: &[&Block], learned: &[Edit], answer: &str, said: &mut [(String, String)], stop: &AtomicBool,
 ) -> Result<Vec<usize>> {
-    #[derive(Deserialize)]
-    struct Speakers {
-        translations: Vec<Speaker>,
-    }
-    #[derive(Deserialize)]
-    struct Speaker {
-        #[serde(default)]
-        speaker: String,
-    }
-    let speakers: Speakers = serde_json::from_str(answer)?;
+    let speakers = speakers(answer);
     let name = settings.language().name;
     let short = |b: &Block| b.text.split_whitespace().count() < 4 && b.text.chars().any(char::is_alphabetic);
-    let is_sound = |s: &Speaker| s.speaker.trim().to_lowercase().starts_with("sound");
+    let is_sound = |s: &String| s.to_lowercase().starts_with("sound");
     let maybe: Vec<usize> = (0..blocks.len())
-        .filter(|&i| short(blocks[i]) && !own_line(learned, blocks[i]) && (blocks[i].loose || speakers.translations.get(i).is_some_and(is_sound)))
+        .filter(|&i| short(blocks[i]) && !own_line(learned, blocks[i]) && (blocks[i].loose || speakers.get(i).is_some_and(is_sound)))
         .collect();
     if maybe.is_empty() {
         return Ok(vec![]);
@@ -504,13 +609,13 @@ fn hear(
 
 /// Has the English words that were left in the lines translated.
 fn no_english(
-    settings: &Settings, blocks: &[&Block], learned: &[Edit], said: &mut [(String, String)], stop: &AtomicBool,
+    settings: &Settings, blocks: &[&Block], learned: &[Edit], names: &[String], said: &mut [(String, String)], stop: &AtomicBool,
 ) -> Result<()> {
     let language = settings.language();
     let name = language.name;
     // Words that the user keeps are fine.
     let known = learned.iter().map(|e| e.translation.as_str()).chain([settings.notes.as_str()]).collect::<Vec<_>>().join(" ");
-    let known = blocks.iter().flat_map(|b| names(&b.text)).fold(known, |all, name| all + " " + &name);
+    let known = blocks.iter().flat_map(|b| plain_names(&b.text)).chain(names.iter().cloned()).fold(known, |all, name| all + " " + &name);
     let mut left: Vec<(String, usize)> = vec![];
     for (i, (block, line)) in blocks.iter().zip(said.iter()).enumerate() {
         for text in left_over(&block.text, &line.0, &known, language) {
@@ -693,7 +798,7 @@ mod tests {
         let blocks = lines.map(|l| Block { text: l.0.into(), ..Block::default() });
         let mut said = lines.map(|l| (l.1.to_string(), "speech".to_string()));
         let all: Vec<&Block> = blocks.iter().collect();
-        no_english(&Settings::default(), &all, &[], &mut said, &AtomicBool::new(false)).unwrap();
+        no_english(&Settings::default(), &all, &[], &[], &mut said, &AtomicBool::new(false)).unwrap();
         for line in &said {
             println!("{}", line.0);
         }
@@ -725,9 +830,9 @@ mod tests {
             let blocks: Vec<Block> =
                 lines.iter().map(|l| Block { text: l.0.into(), loose: l.1, line_height: 0.02, ..Block::default() }).collect();
             let settings = Settings { language: code.clone(), ..Settings::default() };
-            let said = translate(&settings, &blocks.iter().collect::<Vec<_>>(), &[], &AtomicBool::new(false), |_| ()).unwrap();
+            let said = translate(&settings, &blocks.iter().collect::<Vec<_>>(), &[], &Known::default(), &AtomicBool::new(false), |_| ()).unwrap();
             for (l, s) in lines.iter().zip(said) {
-                println!("{:40} {} ({})", l.0.chars().take(38).collect::<String>(), s.0, s.1);
+                println!("{:40} {} ({})", l.0.chars().take(38).collect::<String>(), s.new, s.mood);
             }
         }
     }
@@ -744,7 +849,7 @@ mod tests {
         let mut said = lines.map(|l| (l.1.to_string(), "speech".to_string()));
         let all: Vec<&Block> = blocks.iter().collect();
         let settings = Settings { language: "id".into(), ..Settings::default() };
-        no_english(&settings, &all, &[], &mut said, &AtomicBool::new(false)).unwrap();
+        no_english(&settings, &all, &[], &[], &mut said, &AtomicBool::new(false)).unwrap();
         println!("{said:?}");
         assert!(!said[0].0.contains("ZOMBIFICATION") && !said[1].0.contains("CONTEST") && said[2].0.contains("PEPPER"));
     }
@@ -764,7 +869,7 @@ mod tests {
     fn every_language_has_its_own_words() {
         let block = Block { text: "Hi".into(), ..Block::default() };
         for l in &language::ALL {
-            let text = prompt(&[&block], &[], "", l);
+            let text = prompt(&[&block], &[], &Known::default(), "", l);
             assert!(text.contains(l.name) && text.contains(l.advice) && text.contains(l.usual));
             assert!(l.code == "vi" || !text.contains("Vietnamese"));
         }
@@ -772,11 +877,11 @@ mod tests {
 
     #[test]
     fn names_are_known_from_ordinary_sentences() {
-        assert_eq!(names("...not to forget our local girl, Komona's very own witch Saffron!"), ["Komona", "Saffron"]);
-        assert_eq!(names("Our third participant comes from the lands of the setting moons, Shichimi!"), ["Shichimi"]);
-        assert!(names("The Potion Contest!").is_empty());
-        assert!(names("Because here is MY Potion! And Now What").is_empty());
-        assert!(names("LOOK OUT!").is_empty());
+        assert_eq!(plain_names("...not to forget our local girl, Komona's very own witch Saffron!"), ["Komona", "Saffron"]);
+        assert_eq!(plain_names("Our third participant comes from the lands of the setting moons, Shichimi!"), ["Shichimi"]);
+        assert!(plain_names("The Potion Contest!").is_empty());
+        assert!(plain_names("Because here is MY Potion! And Now What").is_empty());
+        assert!(plain_names("LOOK OUT!").is_empty());
     }
 
     #[test]
@@ -804,9 +909,21 @@ mod tests {
             language: "vi".into(),
             mood: Some("shout".into()), draft: None, taught: false,
         };
-        let text = prompt(&[&block], &[edit], "gangsters", vi());
-        assert!(text.find("- Hello -> CHÀO [shout]").unwrap() < text.find("gangsters").unwrap());
+        let text = prompt(&[&block], &[edit], &Known::default(), "gangsters", vi());
+        assert!(text.find("- Hello -> Chào [shout]").unwrap() < text.find("gangsters").unwrap());
         assert!(text.ends_with("\n\n1. Hi"));
+    }
+
+    #[test]
+    fn the_prompt_has_the_story_so_far() {
+        let block = Block { text: "COME ON, SAITO!".into(), ..Block::default() };
+        let line = Line { english: "WHO ARE YOU?".into(), new: "CẬU LÀ AI?".into(), speaker: "a student to Saito".into() };
+        let known = Known { names: vec!["Saito".into()], people: vec!["Saito to the boss: em/anh".into()], before: vec![line] };
+        let text = prompt(&[&block], &[], &known, "", vi());
+        assert!(text.find("page before") < text.find("always, as I/you"));
+        assert!(text.contains("always, as I/you:\n- Saito to the boss: em/anh\n"));
+        assert!(text.contains("keep as they are: Saito.") && text.contains("- Who are you? -> Cậu là ai? (a student to Saito)"));
+        assert!(!prompt(&[&block], &[], &Known::default(), "", vi()).contains("page before"));
     }
 
     #[test]
