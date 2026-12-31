@@ -16,7 +16,8 @@ cp "$from/manga.exe" "$from/WebView2Loader.dll" windows/README.txt "fonts/Font l
 for font in "000SpinerRackBB-Normal.otf" "CCSpellcaster.ttf" "000 WildWords2 TB Italic.ttf" \
   "000CCBattleCryTB-Regular.otf" "000ZoinksiCiel-Regular.ttf" "000 CCMonologous [TeddyBear].ttf" \
   "MTO Wahroonga.ttf" "000MilkMustacheBB-Bold.otf" "000 Entrails BB [TeddyBear].ttf"; do
-  cp "$HOME/Library/Fonts/$font" "$to/fonts/" || echo "missing font: $font"
+  # Elsewhere, such as on GitHub, there are none, and none are needed.
+  [ ! -f "$HOME/Library/Fonts/$font" ] || cp "$HOME/Library/Fonts/$font" "$to/fonts/"
 done
 (cd dist && rm -f "BubbleGlot for Windows.zip" && zip -qr "BubbleGlot for Windows.zip" "BubbleGlot for Windows")
 # For sharing: those fonts belong to their makers, so they stay out.
