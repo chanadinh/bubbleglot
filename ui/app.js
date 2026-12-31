@@ -133,7 +133,35 @@ function timeLeft(seconds) {
 
 function changed() {
   const block = bubbles[chosen];
+  $("back").disabled = !!busy;
   $("apply").disabled = !!busy || !block || ($("text").value === (block.new ?? "") && $("mood").value === usual(block));
+}
+
+// Without this, the picture under a bubble is dragged instead of its text.
+addEventListener("dragstart", (e) => e.preventDefault());
+
+/** Moves the text of a bubble along with the mouse, and letters it again where it is let go. */
+function drag(start, mark, i) {
+  if (busy || start.button) return;
+  const sheet = mark.parentElement.getBoundingClientRect(), [, , w, h] = bubbles[i].box, from = bubbles[i].moved ?? [0, 0], index = current;
+  let to = null;
+  mark.setPointerCapture(start.pointerId);
+  mark.onpointermove = (e) => {
+    const [x, y] = [e.clientX - start.clientX, e.clientY - start.clientY];
+    if (!to && Math.hypot(x, y) < 4) return; // a click
+    to = [from[0] + x / sheet.width, from[1] + y / sheet.height];
+    mark.classList.add("moving");
+    mark.style.translate = `${(to[0] / w) * 100}% ${(to[1] / h) * 100}%`;
+  };
+  mark.onpointerup = mark.onpointercancel = async (e) => {
+    mark.onpointermove = mark.onpointerup = mark.onpointercancel = null;
+    mark.classList.remove("moving");
+    if (!to || index !== current) return;
+    mark.onclick = null; // letting go is not a click
+    if (e.type === "pointercancel" || busy) return select(current, chosen);
+    if (chosen !== i) choose(i);
+    if (!(await apply(to))) select(index, i);
+  };
 }
 
 /** Lines without a bubble that were left as they are, such as stray letters, are not shown. */
@@ -164,7 +192,7 @@ function listLines() {
   }));
   $("line-count").textContent = number || "";
   $("hint").textContent = !number ? (pages[current].done ? "No text was found on this page." : "The lines of this page show up here once it is translated.")
-    : "Click a line or a bubble to change its words or font.";
+    : "Click a line or a bubble to change its words or font. Drag a text on the translated page to move it.";
 }
 
 const usual = (block) => block.mood ?? (block.shape === "box" ? "narration" : "speech");
@@ -195,6 +223,13 @@ async function select(index, keep = -1) {
       mark.setAttribute("aria-label", `Bubble: ${block.new || block.text}`);
       mark.style.cssText = `left:${x * 100}%;top:${y * 100}%;width:${w * 100}%;height:${h * 100}%`;
       mark.onclick = () => choose(i);
+      if (side === "result" && block.new) {
+        const [right, down] = block.moved ?? [0, 0];
+        mark.style.translate = `${(right / w) * 100}% ${(down / h) * 100}%`;
+        mark.classList.add("movable");
+        mark.title = "Drag to move the text";
+        mark.onpointerdown = (e) => drag(e, mark, i);
+      }
       sheet.append(mark);
     });
   }
@@ -215,6 +250,7 @@ function choose(index) {
     if (!$("view").contains(document.activeElement)) $("text").focus({ preventScroll: true });
     $("text").value = block.new ?? "";
     $("mood").value = usual(block);
+    $("back").hidden = !block.moved;
   }
   show();
 }
@@ -367,17 +403,22 @@ $("text").oninput = $("mood").onchange = changed;
 $("text").onkeydown = (e) => {
   if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !$("apply").disabled) $("editor").requestSubmit();
 };
-$("editor").onsubmit = async (e) => {
+$("editor").onsubmit = (e) => {
   e.preventDefault();
+  apply(bubbles[chosen].moved ?? null);
+};
+$("back").onclick = () => apply(null);
+async function apply(moved) {
   const [index, bubble] = [current, chosen];
   const said = await job("apply", "Drawing…", () =>
-    invoke("apply", { index, bubble, text: $("text").value.trim(), mood: $("mood").value }));
-  if (!said) return;
+    invoke("apply", { index, bubble, text: $("text").value.trim(), mood: $("mood").value, moved }));
+  if (!said) return false;
   status("Saved");
   if (current === index) await select(index, bubble);
   if (said.length) tell("That text is too long for its bubble", "Try a shorter line.");
   count();
-};
+  return true;
+}
 
 async function count() {
   $("count").textContent = await invoke("learned").catch(() => 0);

@@ -66,6 +66,9 @@ pub struct Block {
     pub speaker: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub new: Option<String>,
+    /// How far the reader moved the translation, right and down, as a part of the page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved: Option<[f64; 2]>,
     /// What the model wrote, to tell which lines were corrected.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub draft: Option<Draft>,

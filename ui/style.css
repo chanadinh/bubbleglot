@@ -59,6 +59,8 @@ figure { flex: 1; min-width: 0; margin: 0; display: flex; flex-direction: column
 /* The number of the line in the list. */
 .mark-box::before { content: attr(data-number); position: absolute; top: -14px; left: -16px; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: #fff; font: 600 11px/18px system-ui, sans-serif; opacity: 0; }
 .page:hover .mark-box::before, .mark-box.on::before, .mark-box.near::before { opacity: 1; }
+.mark-box.movable { cursor: grab; touch-action: none; }
+.mark-box.moving { cursor: grabbing; background: color-mix(in srgb, var(--accent) 35%, transparent); }
 .mark-box.on { border-color: transparent; outline: 2px solid var(--accent); outline-offset: 3px; background: color-mix(in srgb, var(--accent) 10%, transparent); }
 aside { width: 320px; flex: none; display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--line); }
 .tabs { display: flex; border-bottom: 1px solid var(--line); }

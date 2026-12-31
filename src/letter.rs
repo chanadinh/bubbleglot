@@ -480,6 +480,22 @@ struct Job {
     lines: Vec<Placed>,
 }
 
+impl Job {
+    /// Moves the text, but never off the page.
+    fn move_by(&mut self, right: f64, down: f64, page: (f64, f64)) {
+        let half = self.size * 0.75;
+        let left = self.lines.iter().map(|l| l.x).fold(f64::INFINITY, f64::min);
+        let end = self.lines.iter().map(|l| l.x + self.face.width(&l.text) * self.size).fold(0.0, f64::max);
+        let top = self.lines.iter().map(|l| l.mid_y - half).fold(f64::INFINITY, f64::min);
+        let bottom = self.lines.iter().map(|l| l.mid_y + half).fold(0.0, f64::max);
+        let (right, down) = (right.min(page.0 - end).max(-left), down.min(page.1 - bottom).max(-top));
+        for line in &mut self.lines {
+            line.x += right;
+            line.mid_y += down;
+        }
+    }
+}
+
 /// What was drawn, and the texts that did not fit.
 #[derive(Default)]
 pub struct Report {
@@ -569,14 +585,18 @@ pub fn write(
     }
     let (wide, tall) = p.dimensions();
     let mut canvas = PixmapMut::from_bytes(&mut p, wide, tall).context("could not draw on the page")?;
-    for job in &jobs {
+    for job in &mut jobs {
+        if let Some(moved) = shown[job.place].moved {
+            job.move_by(moved[0] * wide as f64, moved[1] * tall as f64, (wide as f64, tall as f64));
+        }
         // Capitals sit in the middle of the row.
         let mut draw = |line: &Placed, ink, edge| {
             job.face.draw(&mut canvas, &line.text, line.x, line.mid_y + job.size / 2.0, job.size, ink, edge);
         };
         // A thin outline keeps text readable on artwork and close to the border of a small bubble.
         let edge = match shown[job.place].plain {
-            true => job.small.then_some(colors[job.place]),
+            // Moved text may lie on anything.
+            true => (job.small || shown[job.place].moved.is_some()).then_some(colors[job.place]),
             false => Some(if job.ink.iter().sum::<i32>() < 380 { [255; 3] } else { [0; 3] }),
         };
         if let Some(edge) = edge {
@@ -661,6 +681,30 @@ mod tests {
     #[test]
     fn font_names_match_on_every_system() {
         assert_eq!(plain("000 Entrails BB [TeddyBear]"), plain("000-Entrails-BB-TeddyBear"));
+    }
+
+    #[test]
+    fn text_moves_but_stays_on_the_page() {
+        let dir = std::env::temp_dir().join(format!("manga-test-{}-move", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        picture(|x, y| x * x + y * y < 1.0).save(dir.join("in.png")).unwrap();
+        // Where the dark letters are: left, top, right, bottom.
+        let ink = |moved| {
+            let block = Block {
+                text: "HI".into(), area: [0.4, 0.45, 0.2, 0.1], line_height: 0.08, plain: true, new: Some("CHÀO".into()), moved,
+                ..Block::default()
+            };
+            write(&dir.join("in.png"), &[block], &dir.join("out.png"), &styles().unwrap(), None).unwrap();
+            let p = image::open(dir.join("out.png")).unwrap().to_rgb8();
+            let dark: Vec<(u32, u32)> = p.enumerate_pixels().filter(|(_, _, c)| c[0] < 40).map(|(x, y, _)| (x, y)).collect();
+            let (xs, ys) = (|| dark.iter().map(|d| d.0), || dark.iter().map(|d| d.1));
+            [xs().min().unwrap(), ys().min().unwrap(), xs().max().unwrap(), ys().max().unwrap()]
+        };
+        let (still, moved, far) = (ink(None), ink(Some([0.1, -0.2])), ink(Some([5.0, 5.0])));
+        assert_eq!([moved[0], moved[2]], [still[0] + 40, still[2] + 40]);
+        assert_eq!([moved[1], moved[3]], [still[1] - 60, still[3] - 60]);
+        assert!(far[0] > 300 && far[2] < 400 && far[1] > 250 && far[3] < 300, "{far:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

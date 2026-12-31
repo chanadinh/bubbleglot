@@ -253,7 +253,7 @@ fn stop(app: Shared) {
 /// Saves one bubble, draws the page again and learns from the change.
 /// Returns the texts that did not fit.
 #[tauri::command(async)]
-fn apply(index: usize, bubble: usize, text: String, mood: String, app: Shared) -> Answer<Vec<String>> {
+fn apply(index: usize, bubble: usize, text: String, mood: String, moved: Option<[f64; 2]>, app: Shared) -> Answer<Vec<String>> {
     let _work = Work::start(&app)?;
     let page = app.page(index)?;
     let mut blocks = page.blocks().map_err(said)?;
@@ -263,7 +263,7 @@ fn apply(index: usize, bubble: usize, text: String, mood: String, app: Shared) -
         new: block.new.clone().unwrap_or_default(),
         mood: block.mood.clone().unwrap_or("speech".into()),
     });
-    (block.new, block.mood) = (Some(text), Some(mood));
+    (block.new, block.mood, block.moved) = (Some(text), Some(mood), moved);
     folder::redraw(&page, &blocks, &letter::styles().map_err(said)?, &memory()).map_err(said)
 }
 

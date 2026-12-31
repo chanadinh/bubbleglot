@@ -29,6 +29,8 @@ page, and no page ever leaves your computer.
   adults only, and never for sexual content involving minors.
 - **It letters like a comic.** Text is shaped to the bubble, boxes stay boxes, and shouting, thoughts and whispers
   get their own fonts.
+- **You have the last word.** All lines of a page are in one list beside it. Change the words or the font, or drag a text
+  to another place.
 - **It cleans up the artwork.** Text on the drawing is erased and the art behind it rebuilt. Optionally FLUX.2
   redraws it, also on your computer.
 - **It's small.** The download is about 6 MB, written in Rust, with no Python to set up. It updates itself.
@@ -139,10 +141,8 @@ free under the [SIL Open Font License](fonts/Font%20license.txt): Itim, Mali, Ba
 Sedgwick Ave.
 
 The manga page at the top is by Ringoya, used with permission; the English version is by ichigo.moe and the
-Vietnamese by BubbleGlot. The panels with the sounds are from *Give My Regards to Black Jack* by SHUHO SATO,
-changed: translated into Vietnamese by BubbleGlot. The comic in the window is
-[Pepper&Carrot](https://www.peppercarrot.com), episode 6, by David Revoy,
-[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), changed: translated into Vietnamese by BubbleGlot.
+Vietnamese by BubbleGlot. The panels with the sounds and the page in the window are from *Give My Regards to Black Jack* by SHUHO
+SATO, changed: translated into Vietnamese by BubbleGlot.
 
 It builds on [Ollama](https://ollama.com), [Tauri](https://tauri.app),
 [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) (MIT),

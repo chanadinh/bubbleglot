@@ -23,6 +23,8 @@ truyện không bao giờ rời khỏi máy.
   18 tuổi, và tuyệt đối không dùng cho nội dung tình dục có trẻ vị thành niên.
 - **Chữ đúng kiểu truyện tranh.** Chữ xếp theo hình bong bóng, khung vuông ra khung vuông; tiếng hét, suy nghĩ, thì
   thầm có font riêng.
+- **Bạn quyết định cuối cùng.** Mọi câu thoại của trang nằm trong một danh sách bên cạnh. Sửa chữ, đổi font, hoặc kéo chữ
+  sang chỗ khác.
 - **Xóa chữ trên tranh.** Chữ nằm trên hình được xóa và phần tranh phía sau được vẽ lại. Có thể dùng thêm FLUX.2,
   cũng chạy ngay trên máy.
 - **Nhẹ.** Chỉ khoảng 6 MB, viết bằng Rust, không cần cài Python, tự cập nhật.
@@ -84,8 +86,5 @@ Thấy hữu ích thì cho mình xin một star để nhiều người biết đ
 [README tiếng Anh](README.md).
 
 Trang manga ở đầu trang là của Ringoya, dùng khi đã được cho phép; bản tiếng Anh của ichigo.moe, bản tiếng Việt do
-BubbleGlot dịch. Hai khung tranh có âm thanh trích từ *Give My Regards to Black Jack* của SHUHO SATO, đã được BubbleGlot
+BubbleGlot dịch. Hai khung tranh có âm thanh và trang trong cửa sổ app trích từ *Give My Regards to Black Jack* của SHUHO SATO, đã được BubbleGlot
 dịch sang tiếng Việt. Các hình này không thuộc giấy phép MIT của app.
-
-Truyện trong hình cửa sổ app: [Pepper&Carrot](https://www.peppercarrot.com) tập 6 của David Revoy,
-[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), đã được BubbleGlot dịch sang tiếng Việt.
