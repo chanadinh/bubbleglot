@@ -172,9 +172,12 @@ fn nearly(a: &str, b: &str) -> bool {
 pub fn before(page: &Page, language: &Language) -> Vec<model::Line> {
     let pages = page.source.parent().and_then(|f| folder::open(f, language).ok()).unwrap_or_default();
     let last = pages.iter().position(|p| p.source == page.source).and_then(|i| i.checked_sub(1)).map(|i| &pages[i]);
-    let blocks: Vec<Block> = last.filter(|p| p.done()).and_then(|p| p.blocks().ok()).unwrap_or_default();
+    last_lines(last.filter(|p| p.done()).and_then(|p| p.blocks().ok()).unwrap_or_default())
+}
+
+pub fn last_lines(blocks: Vec<Block>) -> Vec<model::Line> {
     let said = |b: Block| {
-        let new = b.new.filter(|n| !b.loose && !n.trim().is_empty() && b.text.split_whitespace().count() > 1)?;
+        let new = b.new.filter(|n| !b.loose && !b.keep && !n.trim().is_empty() && b.text.split_whitespace().count() > 1)?;
         Some(model::Line { english: b.text, new, speaker: b.speaker.unwrap_or_default() })
     };
     let mut lines: Vec<model::Line> = blocks.into_iter().filter_map(said).collect();

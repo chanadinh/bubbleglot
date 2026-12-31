@@ -3,6 +3,7 @@ mod burst;
 pub mod flux;
 pub mod folder;
 pub mod language;
+pub mod lasso;
 pub mod learn;
 pub mod letter;
 pub mod model;

@@ -100,7 +100,8 @@ impl Memory {
         let (mut found, mut forget) = (vec![], vec![]);
         for block in blocks {
             let (Some(draft), Some(new)) = (&block.draft, &block.new) else { continue };
-            if new.trim().is_empty() {
+            // A drawn text that could not be read has no English to learn from.
+            if new.trim().is_empty() || block.text.is_empty() || block.keep {
                 continue;
             }
             let edit = Edit {

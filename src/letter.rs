@@ -512,7 +512,7 @@ pub fn write(
     let h = p.height() as f64;
     // Text on artwork stays as it was unless there is something to put in its place.
     let shown: Vec<&Block> =
-        blocks.iter().filter(|b| (b.plain && !b.loose) || b.new.as_deref().is_some_and(|n| !n.trim().is_empty())).collect();
+        blocks.iter().filter(|b| !b.keep && ((b.plain && !b.loose && !b.drawn) || b.new.as_deref().is_some_and(|n| !n.trim().is_empty()))).collect();
     let rects: Vec<Rect> = shown.iter().map(|b| b.rect(&p)).collect();
     let colors: Vec<Color> = shown.iter().map(|b| if b.plain { page::blank(&mut p, b) } else { [0; 3] }).collect();
     let rooms: Vec<Room> = (0..shown.len())
@@ -704,6 +704,24 @@ mod tests {
         assert_eq!([moved[0], moved[2]], [still[0] + 40, still[2] + 40]);
         assert_eq!([moved[1], moved[3]], [still[1] - 60, still[3] - 60]);
         assert!(far[0] > 300 && far[2] < 400 && far[1] > 250 && far[3] < 300, "{far:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_kept_original_is_not_touched() {
+        let dir = std::env::temp_dir().join(format!("manga-test-{}-keep", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        picture(|x, y| x * x + y * y < 1.0).save(dir.join("in.png")).unwrap();
+        let same = |keep| {
+            let block = Block {
+                text: "HI".into(), area: [0.4, 0.45, 0.2, 0.1], line_height: 0.08, plain: true, new: Some("CHÀO".into()), keep,
+                ..Block::default()
+            };
+            write(&dir.join("in.png"), &[block], &dir.join("out.png"), &styles().unwrap(), None).unwrap();
+            let open = |name| image::open(dir.join(name)).unwrap().to_rgb8();
+            open("in.png") == open("out.png")
+        };
+        assert_eq!([same(true), same(false)], [true, false]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

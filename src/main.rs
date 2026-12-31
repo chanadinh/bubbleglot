@@ -265,6 +265,37 @@ fn apply(index: usize, bubble: usize, text: String, mood: String, moved: Option<
     folder::redraw(&page, &blocks, &letter::styles().map_err(said)?, &memory()).map_err(said)
 }
 
+#[derive(Serialize)]
+struct Selected {
+    bubble: usize,
+    /// Why it could not be translated.
+    problem: Option<String>,
+    art: bool,
+}
+
+/// Reads and translates the text in a shape that was drawn on the page.
+#[tauri::command(async)]
+fn select_text(index: usize, shape: Vec<[f64; 2]>, app: Shared) -> Answer<Selected> {
+    let work = Work::start(&app)?;
+    let (page, settings, styles) = (app.page(index)?, Settings::load(), letter::styles().map_err(said)?);
+    let (bubble, problem) = folder::select(&page, &shape, &settings, &styles, &memory(), &work.0.stop).map_err(said)?;
+    Ok(Selected { bubble, problem, art: page.needs_art() })
+}
+
+#[tauri::command(async)]
+fn unselect_text(index: usize, bubble: usize, app: Shared) -> Answer<()> {
+    let _work = Work::start(&app)?;
+    folder::unselect(&app.page(index)?, bubble, &letter::styles().map_err(said)?).map_err(said)
+}
+
+/// Shows the original of one text, or its translation again. Returns why it could not be translated.
+#[tauri::command(async)]
+fn keep_original(index: usize, bubble: usize, keep: bool, app: Shared) -> Answer<Option<String>> {
+    let work = Work::start(&app)?;
+    let (settings, styles) = (Settings::load(), letter::styles().map_err(said)?);
+    folder::keep(&app.page(index)?, bubble, keep, &settings, &styles, &memory(), &work.0.stop).map_err(said)
+}
+
 /// Learns from a text file, or from the open pages in the chosen language.
 #[tauri::command(async)]
 fn learn(path: PathBuf, app: Shared) -> Answer<usize> {
@@ -392,7 +423,7 @@ fn main() {
             _ => {}
         })
         .invoke_handler(tauri::generate_handler![
-            open_folder, pick_folder, pick_text, bubbles, translate, stop, apply, learn, learned, forget, settings, languages, story, save_story,
+            open_folder, pick_folder, pick_text, bubbles, translate, stop, apply, select_text, unselect_text, keep_original, learn, learned, forget, settings, languages, story, save_story,
             save_settings, models, reveal, flux_missing, get_flux,
             version, find_update, restart
         ])

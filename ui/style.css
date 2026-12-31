@@ -37,8 +37,8 @@ nav .done small { color: var(--accent); }
 #empty h1 { font-size: 20px; margin: 0; }
 #empty p { color: var(--soft); }
 #view { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-#tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 14px; border-bottom: 1px solid var(--line); }
-#tools button { padding-block: 3px; }
+#tools { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; padding: 8px 14px; border-bottom: 1px solid var(--line); }
+#tools button { padding: 3px 8px; }
 .pager { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .group { display: flex; }
 .group button { border-radius: 0; margin-left: -1px; }
@@ -47,13 +47,13 @@ nav .done small { color: var(--accent); }
 #sheets { flex: 1; min-height: 0; display: flex; gap: 14px; padding: 12px 14px; }
 #view[data-show=original] #result, #view[data-show=result] #original { display: none; }
 figure { flex: 1; min-width: 0; margin: 0; display: flex; flex-direction: column; }
-.fit { flex: 1; min-height: 0; display: grid; place-content: center; container-type: size; }
-.page { position: relative; box-shadow: 0 1px 6px #0005; line-height: 0; }
-.page img { display: block; max-width: 100cqw; max-height: 100cqh; }
+.fit { flex: 1; min-height: 0; display: grid; container-type: size; overflow: hidden; }
+.zoomed .fit { overflow: scroll; }
+.none { margin: auto; }
+.page { margin: auto; position: relative; box-shadow: 0 1px 6px #0005; line-height: 0; }
+.page img { display: block; width: calc(min(100cqw, 100cqh * var(--ratio, .7)) * var(--zoom, 1)); }
+#whole { min-width: 52px; font-variant-numeric: tabular-nums; }
 .none { color: var(--soft); font-size: 15px; font-weight: 600; }
-#view.wide #sheets { overflow-y: auto; align-items: start; }
-#view.wide .fit { place-content: start stretch; container-type: normal; }
-#view.wide .page img { width: 100%; max-width: none; max-height: none; }
 .mark-box { position: absolute; padding: 0; border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); background: transparent; }
 .mark-box:hover, .mark-box.near { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 /* The number of the line in the list. */
@@ -62,6 +62,10 @@ figure { flex: 1; min-width: 0; margin: 0; display: flex; flex-direction: column
 .mark-box.movable { cursor: grab; touch-action: none; }
 .mark-box.moving { cursor: grabbing; background: color-mix(in srgb, var(--accent) 35%, transparent); }
 .mark-box.on { border-color: transparent; outline: 2px solid var(--accent); outline-offset: 3px; background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.lasso { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
+.lasso path { fill: color-mix(in srgb, var(--accent) 18%, transparent); stroke: var(--accent); stroke-width: 2.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.lasso.reading path { animation: reading 1s ease-in-out infinite alternate; }
+@keyframes reading { to { opacity: .35; } }
 aside { width: 320px; flex: none; display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--line); }
 .tabs { display: flex; border-bottom: 1px solid var(--line); }
 .tabs button { flex: 1; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 9px; color: var(--soft); font-weight: 600; }
@@ -75,10 +79,13 @@ aside { width: 320px; flex: none; display: flex; flex-direction: column; backgro
 #list li > button:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
 #list li > button::before { content: attr(data-number); position: absolute; left: 8px; top: 8px; min-width: 20px; border-radius: 10px; background: var(--line); font: 600 11px/18px system-ui, sans-serif; text-align: center; }
 #list li.on > button::before { background: var(--accent); color: #fff; }
-#list li.on > button span:last-child { display: none; }
+#list li.on > button span:last-child:not(.kept-text) { display: none; }
 #list li.on > button { padding-bottom: 0; }
 .english { color: var(--soft); font-size: 12px; }
 #editor { padding: 0 10px 10px; }
+#kept-row, #editor.kept > :not(#kept-row) { display: none; }
+#editor.kept #kept-row { display: flex; }
+.kept-text { color: var(--soft); font-style: italic; }
 #editor select { flex: 1; }
 form { display: flex; flex-direction: column; gap: 6px; }
 h2 { font-size: 15px; margin: 0; }

@@ -6,9 +6,9 @@ const moods = ["speech", "narration", "thought", "shout", "angry", "whisper", "n
 let languages = [], folder = "";
 let pages = [], current = -1, bubbles = [], chosen = -1;
 let ticked = new Set(), lastTick = 0;
-let busy = "", settings = {}, version = 0, failures = [];
+let busy = "", settings = {}, version = 0, opened = 0, failures = [];
 
-const canStop = () => busy === "translate" || busy === "flux";
+const canStop = () => ["translate", "flux", "select"].includes(busy);
 function status(text) { $("status").textContent = text; }
 
 function show() {
@@ -19,6 +19,8 @@ function show() {
   choices();
   $("again").disabled = !!busy || !page?.done;
   $("reveal").disabled = !page?.done;
+  $("lasso").disabled = !!busy || !page?.done;
+  $("lasso").title = page?.done ? "Draw around text that was missed (L)" : "Translate the page first";
   for (const id of ["choose", "choose-first", "learn-text", "save-story"]) $(id).disabled = !!busy;
   for (const list of document.querySelectorAll(".language")) list.disabled = !!busy;
   $("learn-pages").disabled = !!busy || !pages.length;
@@ -133,7 +135,7 @@ function timeLeft(seconds) {
 
 function changed() {
   const block = bubbles[chosen];
-  $("back").disabled = !!busy;
+  for (const id of ["back", "remove", "keep", "translate-it"]) $(id).disabled = !!busy;
   $("apply").disabled = !!busy || !block || ($("text").value === (block.new ?? "") && $("mood").value === usual(block));
 }
 
@@ -164,8 +166,90 @@ function drag(start, mark, i) {
   };
 }
 
+/** Drawing around text that was missed, on either of the two pages. */
+function lasso(on) {
+  $("lasso").setAttribute("aria-pressed", on);
+  document.querySelectorAll(".lasso").forEach((s) => s.remove());
+  if (!on) return;
+  choose(-1);
+  status("Draw around the text, or drag across it. Esc cancels.");
+  for (const side of ["original", "result"]) {
+    const sheet = document.createElementNS("http://www.w3.org/2000/svg", "svg"), line = document.createElementNS(sheet.namespaceURI, "path");
+    sheet.setAttribute("class", "lasso");
+    sheet.setAttribute("viewBox", "0 0 1 1");
+    sheet.setAttribute("preserveAspectRatio", "none");
+    sheet.append(line);
+    sheet.onpointerdown = (e) => {
+      if (busy || e.button) return;
+      const frame = sheet.getBoundingClientRect(), part = (v) => Math.min(1, Math.max(0, v));
+      const at = (e) => [part((e.clientX - frame.left) / frame.width), part((e.clientY - frame.top) / frame.height)];
+      const drawn = [at(e)];
+      sheet.setPointerCapture(e.pointerId);
+      const draw = (shape) => line.setAttribute("d", `M${shape.map((p) => p.join(" ")).join("L")}Z`);
+      sheet.onpointermove = (e) => {
+        drawn.push(at(e));
+        draw(shaped(drawn, frame));
+      };
+      sheet.onpointerup = sheet.onpointercancel = (e) => {
+        sheet.onpointermove = sheet.onpointerup = sheet.onpointercancel = null;
+        const shape = shaped(drawn, frame), size = (n) => Math.max(...shape.map((p) => p[n])) - Math.min(...shape.map((p) => p[n]));
+        if (e.type === "pointercancel" || size(0) * frame.width < 6 || size(1) * frame.height < 6) return line.removeAttribute("d");
+        draw(shape);
+        sheet.classList.add("reading");
+        selectText(shape);
+      };
+    };
+    $(side).querySelector(".page").append(sheet);
+  }
+}
+
+/** What was drawn, or the box from corner to corner if it is about a straight line. */
+function shaped(drawn, frame) {
+  const [a, b] = [drawn[0], drawn.at(-1)];
+  const x = (p) => (p[0] - a[0]) * frame.width, y = (p) => (p[1] - a[1]) * frame.height;
+  const long = Math.hypot(x(b), y(b));
+  const straight = long > 0 && drawn.every((p) => Math.abs(x(p) * y(b) - y(p) * x(b)) / long < long * 0.12 + 2);
+  return straight ? [a, [b[0], a[1]], b, [a[0], b[1]]] : drawn;
+}
+
+async function selectText(shape) {
+  const index = current;
+  stopped = false;
+  // What was written under Story counts here as well.
+  const found = (await keepStory()) && (await job("select", "Reading and translating…", () => invoke("select_text", { index, shape })));
+  if (current === index) lasso(false);
+  if (!found) return;
+  pages[index].art = found.art;
+  if (current === index) await select(index, found.bubble);
+  else show();
+  const block = bubbles[found.bubble];
+  if (found.problem && !stopped) tell("The text is selected, but not translated", `${found.problem}\n\nYou can write the translation yourself.`);
+  else if (current === index && !block?.new) status("Selected. Write what it should say.");
+  else status(found.art && settings.flux ? "Added. The next Translate also redraws the art behind it with FLUX." : "Added");
+}
+$("lasso").onclick = () => lasso($("lasso").getAttribute("aria-pressed") !== "true");
+/** Shows the original of the chosen line, or its translation again. */
+async function keepOriginal(keep) {
+  const [index, bubble] = [current, chosen];
+  const missing = !keep && !bubbles[bubble].new;
+  stopped = false;
+  const problem = await job(missing ? "select" : "keep", missing ? "Translating…" : "Drawing…", () => invoke("keep_original", { index, bubble, keep }));
+  if (problem === undefined) return;
+  if (current === index) await select(index, bubble);
+  if (problem && !stopped) tell("This line is not translated", `${problem}\n\nYou can write the translation yourself.`);
+  status(keep ? "The original stays here" : "Translated again");
+}
+$("keep").onclick = () => keepOriginal(true);
+$("translate-it").onclick = () => keepOriginal(false);
+$("remove").onclick = async () => {
+  const [index, bubble] = [current, chosen];
+  if ((await job("remove", "Drawing…", async () => { await invoke("unselect_text", { index, bubble }); return true; })) !== true) return;
+  status("Removed");
+  if (current === index) select(index);
+};
+
 /** Lines without a bubble that were left as they are, such as stray letters, are not shown. */
-const worth = (block) => block.plain || block.new || /\p{L}{2}/u.test(block.text);
+const worth = (block) => block.drawn || block.keep || block.plain || block.new || /\p{L}{2}/u.test(block.text);
 
 /** All lines of the page; the chosen one opens for changes. */
 function listLines() {
@@ -179,9 +263,10 @@ function listLines() {
     number += 1;
     row.dataset.number = number;
     document.querySelectorAll(`.mark-box[data-bubble="${i}"]`).forEach((m) => { m.dataset.number = number; });
-    english.textContent = block.text;
+    english.textContent = block.text || "Could not be read";
     english.className = "english";
-    text.textContent = block.new ?? "";
+    text.textContent = block.keep ? "Original kept" : block.new ?? "";
+    text.classList.toggle("kept-text", !!block.keep);
     row.append(english, text);
     row.onclick = () => choose(chosen === i ? -1 : i);
     // Pointing at a line shows where it is on the page.
@@ -192,12 +277,30 @@ function listLines() {
   }));
   $("line-count").textContent = number || "";
   $("hint").textContent = !number ? (pages[current].done ? "No text was found on this page." : "The lines of this page show up here once it is translated.")
-    : "Click a line or a bubble to change its words or font. Drag a text on the translated page to move it.";
+    : "Click a line or a bubble to change its words or font. Drag a text on the translated page to move it. Something was missed? Choose Select Text and draw around it.";
 }
 
 const usual = (block) => block.mood ?? (block.shape === "box" ? "narration" : "speech");
 
+/** Puts another picture on a page. A changed one takes over once it is loaded, so the page does not flash. */
+async function picture(side, address, changed) {
+  const old = $(side).querySelector("img");
+  if (old.getAttribute("src") === address) return;
+  if (!changed) return void (old.src = address);
+  const next = old.cloneNode(), now = version;
+  next.onload = old.onload;
+  next.src = address;
+  await next.decode().catch(() => {});
+  if (now === version) $(side).querySelector("img").replaceWith(next);
+}
+
 async function select(index, keep = -1) {
+  const same = index === current && !$("result").querySelector(".page").hidden;
+  if (index !== current) {
+    lasso(false);
+    // A new page starts where it is read first.
+    fits.forEach((f) => f.scrollTo(settings.leftToRight ? 0 : f.scrollWidth, 0));
+  }
   current = index;
   const page = pages[index];
   page.row.scrollIntoView({ block: "nearest" });
@@ -205,12 +308,12 @@ async function select(index, keep = -1) {
   if (current !== index) return; // another page was chosen meanwhile
   bubbles = found;
   version += 1;
-  const address = (kind) => `${convertFileSrc(`${kind}/${index}`, "page")}?${version}`;
-  $("original").querySelector("img").src = address("original");
+  const address = (kind, of) => `${convertFileSrc(`${kind}/${index}`, "page")}?${of}`;
+  picture("original", address("original", opened));
   const result = $("result");
   result.querySelector(".page").hidden = !page.done;
   result.querySelector(".none").hidden = page.done;
-  if (page.done) result.querySelector("img").src = address("result");
+  if (page.done) picture("result", address("result", version), same);
   for (const side of ["original", "result"]) {
     const sheet = $(side).querySelector(".page");
     sheet.querySelectorAll(".mark-box").forEach((m) => m.remove());
@@ -223,7 +326,7 @@ async function select(index, keep = -1) {
       mark.setAttribute("aria-label", `Bubble: ${block.new || block.text}`);
       mark.style.cssText = `left:${x * 100}%;top:${y * 100}%;width:${w * 100}%;height:${h * 100}%`;
       mark.onclick = () => choose(i);
-      if (side === "result" && block.new) {
+      if (side === "result" && block.new && !block.keep) {
         const [right, down] = block.moved ?? [0, 0];
         mark.style.translate = `${(right / w) * 100}% ${(down / h) * 100}%`;
         mark.classList.add("movable");
@@ -251,6 +354,10 @@ function choose(index) {
     $("text").value = block.new ?? "";
     $("mood").value = usual(block);
     $("back").hidden = !block.moved;
+    $("remove").hidden = !block.drawn;
+    if (zoom > 1) document.querySelector(`${$("view").dataset.show === "original" ? "#original" : "#result"} .mark-box[data-bubble="${index}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    $("keep").hidden = !!block.drawn;
+    $("editor").classList.toggle("kept", !!block.keep);
   }
   show();
 }
@@ -294,6 +401,7 @@ async function open(path) {
   folder = path;
   pages = found.pages;
   version += 1;
+  opened = version;
   listPages();
   if (!again) ticked.clear();
   $("name").textContent = found.name;
@@ -357,17 +465,63 @@ async function translateChosen() {
 }
 $("again").onclick = async () => {
   const page = current;
-  if (await ask("Translate this page again?", "This replaces the changes you made to its bubbles.", "Translate Again")) translate([page]);
+  if (await ask("Translate this page again?", "This replaces the changes you made to its bubbles. Text you selected and originals you kept stay.", "Translate Again")) translate([page]);
 };
 $("choose").onclick = $("choose-first").onclick = pickFolder;
 $("reveal").onclick = () => invoke("reveal", { index: current }).catch((e) => tell("Something went wrong", e));
 $("previous").onclick = () => current > 0 && select(current - 1);
 $("next").onclick = () => current < pages.length - 1 && select(current + 1);
 
+const fits = [...document.querySelectorAll(".fit")];
+let zoom = 1, place = { x: 0, y: 0 };
+/** Zooms around a point of the window, which is the middle without one. 1 shows the whole page. */
+function zoomTo(value, at) {
+  const fit = fits.find((f) => at && f.contains(at.target)) ?? fits.find((f) => f.offsetWidth);
+  const was = zoom, frame = fit?.getBoundingClientRect(), sheet = fit?.querySelector(".page");
+  zoom = Math.min(8, Math.max(1, Math.abs(value - 1) < 0.04 ? 1 : value));
+  if (!fit || zoom === was) return;
+  const [x, y] = at ? [at.clientX, at.clientY] : [frame.left + frame.width / 2, frame.top + frame.height / 2];
+  const before = sheet.getBoundingClientRect(), part = [(x - before.left) / before.width, (y - before.top) / before.height];
+  $("view").style.setProperty("--zoom", zoom);
+  $("view").classList.toggle("zoomed", zoom > 1);
+  $("whole").textContent = `${Math.round(zoom * 100)}%`;
+  $("out").disabled = zoom === 1;
+  $("in").disabled = zoom === 8;
+  const after = sheet.getBoundingClientRect();
+  fit.scrollBy(after.left + part[0] * after.width - x, after.top + part[1] * after.height - y);
+  follow(fit);
+}
+function follow(fit) {
+  place = { x: fit.scrollLeft, y: fit.scrollTop };
+  fits.filter((f) => f !== fit && (f.scrollLeft !== place.x || f.scrollTop !== place.y)).forEach((f) => f.scrollTo(place.x, place.y));
+}
+for (const picture of document.querySelectorAll(".page img")) {
+  picture.onload = () => picture.closest(".page").style.setProperty("--ratio", picture.naturalWidth / picture.naturalHeight);
+}
+// Both pages show the same part.
+for (const fit of fits) {
+  fit.onscroll = () => fit.offsetWidth && follow(fit);
+}
+$("in").onclick = () => zoomTo(zoom * 1.25);
+$("out").onclick = () => zoomTo(zoom / 1.25);
+$("whole").onclick = () => zoomTo(1);
+$("out").disabled = true;
+// Pinching arrives as a wheel with Ctrl on Windows, and as a gesture on the Mac.
+$("sheets").addEventListener("wheel", (e) => {
+  if (!e.altKey && !e.ctrlKey) return;
+  e.preventDefault();
+  const lines = e.deltaMode ? 30 : 1; // some mice count in lines
+  zoomTo(zoom * Math.exp(-Math.max(-120, Math.min(120, (e.deltaY || e.deltaX) * lines)) * (e.ctrlKey ? 0.01 : 0.003)), e);
+}, { passive: false });
+let pinched = 1;
+$("sheets").addEventListener("gesturestart", (e) => { e.preventDefault(); pinched = zoom; });
+$("sheets").addEventListener("gesturechange", (e) => { e.preventDefault(); zoomTo(pinched * e.scale, e); });
+
 /** Which of the two pages is shown: original, result or both. */
 function look(at) {
   $("view").dataset.show = at;
   document.querySelectorAll("#tools [data-show]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.show === at));
+  fits.forEach((f) => f.scrollTo(place.x, place.y));
 }
 function keepLook(at) {
   localStorage.setItem("look", at);
@@ -375,15 +529,19 @@ function keepLook(at) {
 }
 document.querySelectorAll("#tools [data-show]").forEach((b) => { b.onclick = () => keepLook(b.dataset.show); });
 look(localStorage.getItem("look") ?? "both");
-$("wide").onclick = () => $("wide").setAttribute("aria-pressed", $("view").classList.toggle("wide"));
 
 const writing = () => document.querySelector("dialog[open]") || /^(TEXTAREA|SELECT|INPUT)$/.test(document.activeElement?.tagName) && document.activeElement.type !== "checkbox";
 addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !busy && $("lasso").getAttribute("aria-pressed") === "true") return lasso(false), status("");
   if (e.key === "Escape" && chosen >= 0 && !document.querySelector("dialog[open]")) return choose(-1);
   if (!pages.length || writing() || e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === "ArrowLeft") $("previous").click();
   else if (e.key === "ArrowRight") $("next").click();
   else if (e.key.toLowerCase() === "o") look("original");
+  else if (e.key === "+" || e.key === "=") $("in").click();
+  else if (e.key === "-") $("out").click();
+  else if (e.key === "0") $("whole").click();
+  else if (e.key.toLowerCase() === "l") $("lasso").click();
   else return;
   e.preventDefault();
 });

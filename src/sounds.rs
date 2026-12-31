@@ -68,6 +68,21 @@ pub fn find(text: &str, loose: bool, language: &Language) -> Option<String> {
     Some(format!("{start}{}{end}", vec![sound; times].join(" ")))
 }
 
+/// Whether a word is the known one with at most one letter wrong, missing or too many, such as KTOCK.
+pub fn near(word: &str, known: &str) -> bool {
+    let (word, known): (Vec<char>, Vec<char>) = (word.to_lowercase().chars().collect(), known.to_lowercase().chars().collect());
+    let start = word.iter().zip(&known).take_while(|(a, b)| a == b).count();
+    let end = word.iter().rev().zip(known.iter().rev()).take_while(|(a, b)| a == b).count();
+    // Short words are too much alike.
+    word == known || known.len() > 3 && word.len().abs_diff(known.len()) < 2 && start + end + 1 >= word.len().max(known.len())
+}
+
+/// The known sound in a word that was maybe read wrongly.
+pub fn nearest(word: &str) -> Option<&'static str> {
+    let exact = SOUNDS.iter().find(|s| s.0.eq_ignore_ascii_case(word));
+    exact.or_else(|| SOUNDS.iter().find(|s| near(word, s.0))).map(|s| s.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -95,5 +110,11 @@ mod tests {
             plain.dedup();
             assert_eq!(plain.into_iter().collect::<String>(), english);
         }
+    }
+
+    #[test]
+    fn a_sound_with_one_letter_wrong_is_known() {
+        assert_eq!(["KTOCK", "NOCK", "RNOCK", "KNOCK", "bang"].map(nearest), [Some("knock"), Some("knock"), Some("knock"), Some("knock"), Some("bang")]);
+        assert_eq!(["TOP", "FREEZE", "KN", "BLOCKS", "SHOCKED"].map(nearest), [None; 5]);
     }
 }

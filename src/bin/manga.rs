@@ -14,6 +14,8 @@ manga paint     FOLDER [--to LANGUAGE] [--page NAME]
                                             (downloads it first if needed, 5 GB)
 manga learn     ENGLISH_FOLDER TRANSLATED_FOLDER [--to LANGUAGE]
 manga learn     LINES.txt [--to LANGUAGE]   lines like: Are you okay? = Có sao không?
+manga select    FOLDER --page NAME [--to LANGUAGE] X Y X Y X Y...
+                                            translates missed text inside these corners, 0 to 1
 manga read      IMAGE [LANGUAGE]            shows the text it finds
 manga write     IMAGE NOTES.json OUT.png    draws one page";
 
@@ -47,6 +49,16 @@ fn main() -> Result<()> {
     match names[..] {
         ["read", image] => print_blocks(image, "en-US"),
         ["read", image, language] => print_blocks(image, language),
+        ["select", folder, ref corners @ ..] => {
+            let at: Vec<f64> = corners.iter().map(|c| c.parse()).collect::<Result<_, _>>()?;
+            let shape: Vec<[f64; 2]> = at.chunks_exact(2).map(|c| [c[0], c[1]]).collect();
+            let pages = folder::open(&std::path::absolute(folder)?, settings.language())?;
+            let page = pages.iter().find(|p| only.as_ref().is_some_and(|name| *name == p.name())).context("--page NAME is missing")?;
+            let (number, problem) = folder::select(page, &shape, &settings, &styles, &memory, &AtomicBool::new(false))?;
+            let block = &page.blocks()?[number];
+            println!("{} = {} {}", block.text, block.new.as_deref().unwrap_or(""), problem.unwrap_or_default());
+            Ok(())
+        }
         ["write", image, notes, out] => {
             let blocks: Vec<page::Block> = serde_json::from_slice(&std::fs::read(notes)?)?;
             let report = letter::write(image.as_ref(), &blocks, out.as_ref(), &styles, None)?;

@@ -6,7 +6,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::{path::Path, sync::LazyLock};
 
-static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{L}{2}").unwrap());
+pub(crate) static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{L}{2}").unwrap());
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
@@ -69,6 +69,18 @@ pub struct Block {
     /// How far the reader moved the translation, right and down, as a part of the page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moved: Option<[f64; 2]>,
+    /// The reader wants the original here.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep: bool,
+    /// The reader drew around this text because it was missed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub drawn: bool,
+    /// `lines` follow the letters themselves, which can touch the border of their bubble.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub exact: bool,
+    /// FLUX has not redrawn the art behind it yet, but that of the other texts on the page.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unpainted: bool,
     /// What the model wrote, to tell which lines were corrected.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub draft: Option<Draft>,
@@ -78,7 +90,7 @@ impl Block {
     /// Text on artwork is only worth translating when it has real words in it and can
     /// be erased cleanly, which a "sign" that is part of the drawing can not.
     pub fn wanted(&self, outside: bool) -> bool {
-        self.plain || (outside && self.shape.as_deref() == Some("art") && WORD.is_match(&self.text))
+        !self.keep && (self.drawn || self.plain || outside && self.shape.as_deref() == Some("art") && WORD.is_match(&self.text))
     }
     pub fn rect(&self, p: &RgbaImage) -> Rect {
         let (w, h) = (p.width() as f64, p.height() as f64);
@@ -154,7 +166,7 @@ pub fn blank(p: &mut RgbaImage, block: &Block) -> Color {
             Pixels::new(p, (r[0] * w).round(), (r[1] * h).round(), x1, y1)
         })
         .collect();
-    if block.loose && let Some(bursts) = bursts(p, &rows) {
+    if block.loose && !block.exact && let Some(bursts) = bursts(p, &rows) {
         bursts.iter().for_each(|b| b.clear(p));
         return [255; 3];
     }
@@ -163,12 +175,12 @@ pub fn blank(p: &mut RgbaImage, block: &Block) -> Color {
     // Also paint the gaps between the lines.
     for i in 1..rows.len() {
         let (a, b) = (rows[i - 1], rows[i]);
-        if b.y0 > a.y1 && a.x1.min(b.x1) > a.x0.max(b.x0) {
+        if !block.exact && b.y0 > a.y1 && a.x1.min(b.x1) > a.x0.max(b.x0) {
             rows.push(Pixels { x0: a.x0.max(b.x0), y0: a.y1, x1: a.x1.min(b.x1), y1: b.y0 });
         }
     }
     let fill = image::Rgba([paint[0] as u8, paint[1] as u8, paint[2] as u8, 255]);
-    let border = border(p, &rows, paint);
+    let border = if block.exact { vec![] } else { border(p, &rows, paint) };
     let kept: Vec<_> = border.iter().map(|&(x, y)| (x, y, *p.get_pixel(x as u32, y as u32))).collect();
     for b in rows {
         for y in b.y0..=b.y1 {
@@ -231,7 +243,7 @@ fn border(p: &RgbaImage, rows: &[Pixels], paint: Color) -> Vec<(i32, i32)> {
 
 /// Joined pixels of one kind inside an area, skipping those that run into its edge:
 /// letters end inside their own area, artwork does not.
-fn islands(kind: &[bool], w: usize, h: usize) -> Vec<Vec<usize>> {
+pub(crate) fn islands(kind: &[bool], w: usize, h: usize) -> Vec<Vec<usize>> {
     let (mut seen, mut found) = (vec![false; kind.len()], vec![]);
     for start in 0..kind.len() {
         if !kind[start] || seen[start] {
@@ -257,7 +269,7 @@ fn islands(kind: &[bool], w: usize, h: usize) -> Vec<Vec<usize>> {
     found
 }
 
-fn around(x: usize, y: usize, w: usize, h: usize) -> impl Iterator<Item = (usize, bool)> {
+pub(crate) fn around(x: usize, y: usize, w: usize, h: usize) -> impl Iterator<Item = (usize, bool)> {
     let steps = [(0, 1), (1, 0), (0, -1), (-1, 0), (1, 1), (1, -1), (-1, 1), (-1, -1)];
     steps.into_iter().enumerate().filter_map(move |(n, (dx, dy))| {
         let (x, y) = (x.checked_add_signed(dx)?, y.checked_add_signed(dy)?);
@@ -279,7 +291,7 @@ fn like_letters(islands: Vec<Vec<usize>>, w: usize, line: f64) -> Vec<Vec<usize>
 }
 
 /// How much of these islands lies within an island of the other kind.
-fn nested(inner: &[Vec<usize>], outer: &[Vec<usize>], w: usize) -> usize {
+pub(crate) fn nested(inner: &[Vec<usize>], outer: &[Vec<usize>], w: usize) -> usize {
     let frame = |island: &Vec<usize>| {
         let (xs, ys) = (island.iter().map(|i| i % w), island.iter().map(|i| i / w));
         (xs.clone().min(), ys.clone().min(), xs.max(), ys.max())
@@ -354,7 +366,7 @@ fn letters(p: &RgbaImage, block: &Block) -> Letters {
     Letters { pixels, ink, tall, clear: unclear * 2 < rows.len() && heights.len() > 1 }
 }
 
-fn light(c: Color) -> i32 {
+pub(crate) fn light(c: Color) -> i32 {
     (c[0] * 30 + c[1] * 59 + c[2] * 11) / 100
 }
 
@@ -705,39 +717,60 @@ fn look_again(p: &RgbaImage, mut lines: Vec<ocr::Line>, language: &str) -> Vec<o
     lines
 }
 
-pub fn read(path: &Path, language: &str) -> Result<Vec<Block>> {
-    let mut p = open(path)?;
-    let lines = look_again(&p, ocr::lines(&p, language, false)?, language);
-    let groups: Vec<_> = group(lines).into_iter().flat_map(|g| separate(&p, g)).collect();
+/// What is around these lines decides how they are taken off the page.
+fn block_of(p: &RgbaImage, group: &[ocr::Line]) -> Block {
     let (w, h) = (p.width() as f64, p.height() as f64);
     let part = |b: &Pixels| {
         let (x, y) = (b.x0 as f64 / w, b.y0 as f64 / h);
         [x, y, (b.x1 - b.x0 + 1) as f64 / w, (b.y1 - b.y0 + 1) as f64 / h]
     };
-    let mut blocks: Vec<Block> = groups
-        .iter()
-        .map(|group| {
-            let all = group.iter().skip(1).fold(group[0].area, |r, l| r.union(&l.area));
-            let pad = (line_height(group) * 0.2).max(2.0);
-            let text = group.iter().map(|l| l.text.trim()).collect::<Vec<_>>().join(" ");
-            let around = around_text(&p, group);
-            let short = text.split_whitespace().count() < 4;
-            let even = is_plain(&p, group) || around.bubble;
-            let burst = short && !even && WORD.is_match(&text) && bursts(&p, &padded(&p, group)).is_some();
-            let plain = even || burst;
-            // The free space in a bubble is less than 20 times the text; SCRUB on a white wall has more.
-            let alone = !even || (around.bubble && around.size > 20.0);
-            Block {
-                loose: alone && short,
-                text,
-                area: part(&Pixels::new(&p, all.x - pad, all.y - pad, all.right() + pad, all.bottom() + pad)),
-                lines: Some(padded(&p, group).iter().map(part).collect()),
-                line_height: line_height(group) / h,
-                plain,
-                ..Block::default()
-            }
-        })
-        .collect();
+    let all = group.iter().skip(1).fold(group[0].area, |r, l| r.union(&l.area));
+    let pad = (line_height(group) * 0.2).max(2.0);
+    let text = group.iter().map(|l| l.text.trim()).collect::<Vec<_>>().join(" ");
+    let around = around_text(p, group);
+    let short = text.split_whitespace().count() < 4;
+    let even = is_plain(p, group) || around.bubble;
+    let burst = short && !even && WORD.is_match(&text) && bursts(p, &padded(p, group)).is_some();
+    let plain = even || burst;
+    // The free space in a bubble is less than 20 times the text; SCRUB on a white wall has more.
+    let alone = !even || (around.bubble && around.size > 20.0);
+    Block {
+        loose: alone && short,
+        text,
+        area: part(&Pixels::new(p, all.x - pad, all.y - pad, all.right() + pad, all.bottom() + pad)),
+        lines: Some(padded(p, group).iter().map(part).collect()),
+        line_height: line_height(group) / h,
+        plain,
+        ..Block::default()
+    }
+}
+
+/// `p` is the page without its text, and `paint` the color around this text.
+fn shape(original: &RgbaImage, p: &RgbaImage, block: &Block, paint: Option<Color>) -> &'static str {
+    match paint {
+        Some(paint) if crate::letter::Room::new(p, paint, block.rect(p), &[]).is_box => "box",
+        Some(_) => "bubble",
+        None if letters(original, block).clear => "art",
+        None => "sign",
+    }
+}
+
+/// The block for a text whose lines are known, and maybe the exact places of its letters in a bubble.
+pub fn block(p: &RgbaImage, lines: &[ocr::Line], letters: Option<Vec<[f64; 4]>>) -> Block {
+    let (mut block, mut empty) = (Block { drawn: true, ..block_of(p, lines) }, p.clone());
+    if let Some(letters) = letters {
+        (block.plain, block.exact, block.lines) = (true, true, Some(letters));
+    }
+    let paint = block.plain.then(|| blank(&mut empty, &block));
+    block.shape = Some(shape(p, &empty, &block, paint).into());
+    block
+}
+
+pub fn read(path: &Path, language: &str) -> Result<Vec<Block>> {
+    let mut p = open(path)?;
+    let lines = look_again(&p, ocr::lines(&p, language, false)?, language);
+    let groups: Vec<_> = group(lines).into_iter().flat_map(|g| separate(&p, g)).collect();
+    let mut blocks: Vec<Block> = groups.iter().map(|g| block_of(&p, g)).collect();
     // One of the same sounds can be read wrongly: ROLE among several ROLF.
     let texts: Vec<String> = blocks.iter().filter(|b| b.loose).map(|b| b.text.clone()).collect();
     for block in blocks.iter_mut().filter(|b| b.loose) {
@@ -751,12 +784,7 @@ pub fn read(path: &Path, language: &str) -> Result<Vec<Block>> {
     let original = p.clone();
     let colors: Vec<Option<Color>> = blocks.iter().map(|b| b.plain.then(|| blank(&mut p, b))).collect();
     for (block, paint) in blocks.iter_mut().zip(colors) {
-        if let Some(paint) = paint {
-            let is_box = crate::letter::Room::new(&p, paint, block.rect(&p), &[]).is_box;
-            block.shape = Some(if is_box { "box" } else { "bubble" }.into());
-        } else {
-            block.shape = Some(if letters(&original, block).clear { "art" } else { "sign" }.into());
-        }
+        block.shape = Some(shape(&original, &p, block, paint).into());
     }
     Ok(blocks)
 }

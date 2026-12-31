@@ -111,7 +111,7 @@ pub fn lines(_: &RgbaImage, _: &str, _: bool) -> Result<Vec<Line>> {
 /// Capitals such as THE TYPE can come back as Cyrillic letters that look the same.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn latin(text: &str) -> String {
-    const SAME: [(&str, &str); 2] = [("АВЕЅІЈКМНОРСТУХ", "ABESIJKMHOPCTYX"), ("аеѕіјорсух", "aesijopcyx")];
+    const SAME: [(&str, &str); 2] = [("АВЕЅІЈКМНОРСТУХ", "ABESIJKMHOPCTYX"), ("аеѕіјорсухкпт", "aesijopcyxknt")];
     let swap = |c: char| SAME.iter().find_map(|(from, to)| from.chars().zip(to.chars()).find(|p| p.0 == c)).map_or(c, |p| p.1);
     text.chars().map(swap).collect()
 }

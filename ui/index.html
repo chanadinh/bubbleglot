@@ -28,9 +28,12 @@
     <div id="tools">
       <span class="pager"><button id="previous" aria-label="Previous page" title="Previous page (←)">‹</button><span id="place"></span><button id="next" aria-label="Next page" title="Next page (→)">›</button></span>
       <span class="group" role="group" aria-label="Show">
-        <button data-show="original" title="Hold O to look at the original for a moment">Original</button><button data-show="both">Side by Side</button><button data-show="result">Translation</button>
+        <button data-show="original" title="Hold O to look at the original for a moment">Original</button><button data-show="both">Both</button><button data-show="result">Translation</button>
       </span>
-      <button id="wide" aria-pressed="false" title="Fill the width and scroll">Zoom</button>
+      <span class="group" role="group" aria-label="Zoom">
+        <button id="out" aria-label="Zoom out" title="Zoom out (−)">−</button><button id="whole" title="Show the whole page (0). Zoom with Alt and scroll.">100%</button><button id="in" aria-label="Zoom in" title="Zoom in (+)">+</button>
+      </span>
+      <button id="lasso" aria-pressed="false">Select Text</button>
       <span class="gap"></span>
       <button id="reveal">Show File</button>
       <button id="again">Translate Again…</button>
@@ -51,9 +54,12 @@
       <form id="editor" hidden>
         <label for="text" class="language-name"></label>
         <textarea id="text" rows="3" spellcheck="false"></textarea>
+        <div class="row" id="kept-row"><button type="button" id="translate-it">Translate This Line</button></div>
         <div class="row">
           <select id="mood" aria-label="Mood, decides the font" title="The mood decides the font"></select>
           <button type="button" id="back" title="Moves the text back to where it was" hidden>Put Back</button>
+          <button type="button" id="keep" title="Leaves this text as it is in the original, also when the page is translated again">Keep Original</button>
+          <button type="button" id="remove" title="Shows the original here again" hidden>Remove</button>
           <button class="main" id="apply" title="⌘ Enter or Ctrl Enter">Apply</button>
         </div>
       </form>

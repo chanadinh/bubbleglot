@@ -29,8 +29,12 @@ page, and no page ever leaves your computer.
   adults only, and never for sexual content involving minors.
 - **It letters like a comic.** Text is shaped to the bubble, boxes stay boxes, and shouting, thoughts and whispers
   get their own fonts.
-- **You have the last word.** All lines of a page are in one list beside it. Change the words or the font, or drag a text
-  to another place.
+- **You have the last word.** All lines of a page are in one list beside it. Change the words or the font, drag a text
+  to another place, or keep the original.
+- **It misses something? Draw around it.** Select Text works like a lasso: circle a sound or small text that was not
+  found, also letters stacked below each other, and it is read, translated and lettered.
+- **See the small print.** Hold Alt and scroll, pinch, or use − and + to zoom. Original and translation stay side by
+  side at the same place.
 - **It cleans up the artwork.** Text on the drawing is erased and the art behind it rebuilt. Optionally FLUX.2
   redraws it, also on your computer.
 - **It's small.** The download is about 6 MB, written in Rust, with no Python to set up. It updates itself.
