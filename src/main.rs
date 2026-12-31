@@ -346,6 +346,9 @@ fn picture(app: &App, path: &str) -> Option<(Vec<u8>, &'static str)> {
     let mut parts = path.trim_start_matches('/').split('/');
     let (kind, index) = (parts.next()?, parts.next()?.parse().ok()?);
     let page = app.page(index).ok()?;
+    if kind == "small" {
+        return Some((small(&page.source)?, "image/jpeg"));
+    }
     let file = if kind == "result" { page.result } else { page.source };
     let mime = match file.extension()?.to_string_lossy().to_lowercase().as_str() {
         "png" => "image/png",
@@ -355,19 +358,31 @@ fn picture(app: &App, path: &str) -> Option<(Vec<u8>, &'static str)> {
     Some((std::fs::read(file).ok()?, mime))
 }
 
+/// A small picture for the list of pages.
+fn small(file: &Path) -> Option<Vec<u8>> {
+    let mut bytes = std::io::Cursor::new(vec![]);
+    let picture = image::ImageReader::open(file).ok()?.with_guessed_format().ok()?.decode().ok()?;
+    picture.thumbnail(112, 160).to_rgb8().write_to(&mut bytes, image::ImageFormat::Jpeg).ok()?;
+    Some(bytes.into_inner())
+}
+
 fn main() {
     let app = Arc::new(App::default());
     let (pictures, closing) = (app.clone(), app.clone());
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(app)
-        .register_uri_scheme_protocol("page", move |_, request| {
-            let answer = http::Response::builder().header("Cache-Control", "no-store");
-            match picture(&pictures, request.uri().path()) {
-                Some((bytes, mime)) => answer.header("Content-Type", mime).body(bytes),
-                None => answer.status(404).body(vec![]),
-            }
-            .unwrap()
+        .register_asynchronous_uri_scheme_protocol("page", move |_, request, responder| {
+            // Small pictures take a moment to make, and must not hold up the window.
+            let pictures = pictures.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let answer = http::Response::builder().header("Cache-Control", "no-store");
+                let answer = match picture(&pictures, request.uri().path()) {
+                    Some((bytes, mime)) => answer.header("Content-Type", mime).body(bytes),
+                    None => answer.status(404).body(vec![]),
+                };
+                responder.respond(answer.unwrap());
+            });
         })
         .on_window_event(|window, event| match event {
             WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => {

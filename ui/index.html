@@ -5,42 +5,70 @@
 <link rel="stylesheet" href="style.css">
 <body>
 <header>
-  <button id="choose">Choose Folder…</button>
+  <button id="choose">Open Folder…</button>
   <strong id="name"></strong>
   <span class="gap"></span>
-  <button id="large" aria-pressed="false">Large Page</button>
-  <button id="again">Translate Page Again</button>
-  <button id="reveal">Show File</button>
-  <button id="open-story">Story</button>
-  <button id="open-options">Options</button>
   <button id="restart" hidden></button>
-  <button id="go" class="main">Translate</button>
+  <label class="into" id="into" hidden>Translate into <select class="language"></select></label>
+  <button id="open-options">Options</button>
+  <button id="go" class="main" hidden>Translate</button>
 </header>
 <main>
-  <nav aria-label="Pages">
-    <label id="all-row" class="check" hidden><input type="checkbox" id="all"> <span id="all-text">Select all</span></label>
-    <div id="pages"></div>
-  </nav>
   <section id="empty">
     <h1>Drop a folder of pages here</h1>
     <p>English pages as PNG, JPG or WebP. Your originals are never changed.</p>
-    <button class="main" id="choose-first">Choose Folder…</button>
+    <button class="main" id="choose-first">Open Folder…</button>
     <label class="into">Translate into <select class="language"></select></label>
   </section>
-  <section id="view" hidden>
-    <figure id="original"><figcaption>Original</figcaption><div class="fit"><div class="page"><img alt="Original page"></div></div></figure>
-    <figure id="result"><figcaption><select class="language" aria-label="Translate into"></select></figcaption><div class="fit"><div class="page"><img alt="Translated page"></div><p class="none">Not translated yet</p></div></figure>
+  <nav aria-label="Pages" hidden>
+    <label id="all-row" class="check"><input type="checkbox" id="all"> <span id="all-text">Select all</span></label>
+    <div id="pages"></div>
+  </nav>
+  <section id="view" data-show="both" hidden>
+    <div id="tools">
+      <span class="pager"><button id="previous" aria-label="Previous page" title="Previous page (←)">‹</button><span id="place"></span><button id="next" aria-label="Next page" title="Next page (→)">›</button></span>
+      <span class="group" role="group" aria-label="Show">
+        <button data-show="original" title="Hold O to look at the original for a moment">Original</button><button data-show="both">Side by Side</button><button data-show="result">Translation</button>
+      </span>
+      <button id="wide" aria-pressed="false" title="Fill the width and scroll">Zoom</button>
+      <span class="gap"></span>
+      <button id="reveal">Show File</button>
+      <button id="again">Translate Again…</button>
+    </div>
+    <div id="sheets">
+      <figure id="original"><div class="fit"><div class="page"><img alt="Original page"></div></div></figure>
+      <figure id="result"><div class="fit"><div class="page"><img alt="Translated page"></div><p class="none">Not translated yet</p></div></figure>
+    </div>
   </section>
   <aside id="side" hidden>
-    <p id="hint">Click a bubble to change its words or font.</p>
-    <form id="editor" hidden>
-      <h2>English</h2>
-      <p id="english"></p>
-      <label for="text" class="language-name"></label>
-      <textarea id="text" rows="6" spellcheck="false"></textarea>
-      <label for="mood">Mood (decides the font)</label>
-      <select id="mood"></select>
-      <button class="main" id="apply">Apply</button>
+    <div class="tabs" role="tablist">
+      <button role="tab" id="tab-lines" aria-controls="lines">Lines <span id="line-count"></span></button>
+      <button role="tab" id="tab-story" aria-controls="story">Story</button>
+    </div>
+    <div id="lines" role="tabpanel" aria-labelledby="tab-lines">
+      <p id="hint"></p>
+      <ol id="list"></ol>
+      <form id="editor" hidden>
+        <label for="text" class="language-name"></label>
+        <textarea id="text" rows="3" spellcheck="false"></textarea>
+        <div class="row">
+          <select id="mood" aria-label="Mood, decides the font" title="The mood decides the font"></select>
+          <button class="main" id="apply" title="⌘ Enter or Ctrl Enter">Apply</button>
+        </div>
+      </form>
+    </div>
+    <form id="story" role="tabpanel" aria-labelledby="tab-story" hidden>
+      <p class="small">Goes with every page you translate from now on.</p>
+      <h2>This comic</h2>
+      <label for="people">Who says what to whom, one per line</label>
+      <textarea id="people" rows="5" spellcheck="false"></textarea>
+      <label for="names">Names that stay as they are, with commas</label>
+      <textarea id="names" rows="3" spellcheck="false"></textarea>
+      <p class="small">Names are found while translating. Take out a wrong one and it will not come back. The next chapter in the same series folder starts with all this.</p>
+      <h2>Every comic</h2>
+      <label for="notes">How people should sound</label>
+      <textarea id="notes" rows="3"></textarea>
+      <button class="main" id="save-story">Save</button>
     </form>
   </aside>
 </main>
@@ -49,13 +77,13 @@
 <dialog id="options">
   <form method="dialog">
     <h2>Options</h2>
+    <h3>Pages</h3>
     <label for="direction">Reading direction</label>
     <select id="direction"><option value="rtl">Right to left (manga)</option><option value="ltr">Left to right (comics)</option></select>
     <label class="check"><input type="checkbox" id="outside"> Also translate text outside bubbles</label>
     <label class="check"><input type="checkbox" id="flux"> Redraw the art behind that text with FLUX</label>
     <p class="small">Looks best, but adds about 2 to 5 minutes for each page with such text.</p>
-    <label for="notes">Who is talking, and how they should sound</label>
-    <textarea id="notes" rows="2" ></textarea>
+    <h3>AI model</h3>
     <label for="model">Model</label>
     <select id="model"></select>
     <label for="address">Ollama address</label>
@@ -68,18 +96,6 @@
     <label class="check"><input type="checkbox" id="updates"> Update automatically</label>
     <p class="row"><button type="button" id="find-update">Check for Updates</button><span class="small" id="update-status" role="status"></span></p>
     <p class="row end"><button class="main" id="close-options">Done</button></p>
-  </form>
-</dialog>
-<dialog id="story">
-  <form method="dialog">
-    <h2>Story</h2>
-    <p class="small">What BubbleGlot remembers about these pages. It goes with every page, and on into the next chapter of the same series.</p>
-    <label for="people">Who says what to whom, one per line</label>
-    <textarea id="people" rows="5" spellcheck="false"></textarea>
-    <label for="names">Names that stay as they are, with commas</label>
-    <textarea id="names" rows="3" spellcheck="false"></textarea>
-    <p class="small">BubbleGlot finds the names while it translates. Take out a wrong one and it will not come back.</p>
-    <p class="row end"><button value="no">Cancel</button><button value="yes" class="main">Save</button></p>
   </form>
 </dialog>
 <dialog id="ask">

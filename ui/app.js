@@ -14,45 +14,57 @@ function status(text) { $("status").textContent = text; }
 function show() {
   const page = pages[current];
   $("empty").hidden = pages.length > 0;
-  $("view").hidden = $("side").hidden = !page;
+  for (const part of ["view", "side", "into", "go"]) $(part).hidden = !page;
+  document.querySelector("nav").hidden = !page;
   choices();
   $("again").disabled = !!busy || !page?.done;
   $("reveal").disabled = !page?.done;
-  for (const id of ["choose", "choose-first", "learn-text"]) $(id).disabled = !!busy;
+  for (const id of ["choose", "choose-first", "learn-text", "save-story"]) $(id).disabled = !!busy;
   for (const list of document.querySelectorAll(".language")) list.disabled = !!busy;
-  $("learn-pages").disabled = $("open-story").disabled = !!busy || !pages.length;
+  $("learn-pages").disabled = !!busy || !pages.length;
   $("forget").disabled = !!busy || $("count").textContent === "0";
   $("restart").disabled = !!busy;
+  $("place").textContent = `${current + 1} / ${pages.length}`;
+  $("previous").disabled = current <= 0;
+  $("next").disabled = current >= pages.length - 1;
+  pages.forEach((p, i) => {
+    const row = p.row;
+    row.classList.toggle("done", p.done);
+    row.setAttribute("aria-current", i === current);
+    row.setAttribute("aria-label", `${p.name}, ${p.done ? "translated" : "not translated"}`);
+    row.lastChild.lastChild.textContent = p.done ? "✓ Translated" : "Not translated";
+    row.previousSibling.checked = ticked.has(i);
+    row.previousSibling.disabled = !!busy;
+  });
+  changed();
+}
+
+/** The list of pages with small pictures, made once for each folder. */
+function listPages() {
   $("pages").replaceChildren(...pages.map((p, i) => {
     const line = document.createElement("div"), tick = document.createElement("input");
     tick.type = "checkbox";
-    tick.checked = ticked.has(i);
-    tick.disabled = !!busy;
     tick.setAttribute("aria-label", `Select ${p.name}`);
     tick.onclick = (e) => {
       // With Shift, everything since the last tick follows.
       const [from, to] = e.shiftKey ? [Math.min(lastTick, i), Math.max(lastTick, i)] : [i, i];
       for (let n = from; n <= to; n += 1) tick.checked ? ticked.add(n) : ticked.delete(n);
       lastTick = i;
-      e.shiftKey ? show() : choices();
+      show();
     };
-    const row = document.createElement("button");
-    const mark = document.createElement("span"), name = document.createElement("span");
-    mark.className = "mark";
-    mark.textContent = p.done ? "✓" : "○";
+    const picture = new Image(), text = document.createElement("span"), name = document.createElement("span"), state = document.createElement("small");
+    picture.loading = "lazy";
+    picture.alt = "";
+    picture.src = `${convertFileSrc(`small/${i}`, "page")}?${version}`;
     name.textContent = p.name;
-    row.title = p.name;
-    row.setAttribute("aria-current", i === current);
-    row.setAttribute("aria-label", `${p.name}, ${p.done ? "translated" : "not translated"}`);
-    row.append(mark, name);
-    row.onclick = () => select(i);
-    line.append(tick, row);
+    text.append(name, state);
+    p.row = document.createElement("button");
+    p.row.title = p.name;
+    p.row.append(picture, text);
+    p.row.onclick = () => select(i);
+    line.append(tick, p.row);
     return line;
   }));
-  const block = bubbles[chosen];
-  $("editor").hidden = !block;
-  $("hint").hidden = !!block;
-  changed();
 }
 
 /** The parts that depend on which pages are ticked. */
@@ -124,11 +136,43 @@ function changed() {
   $("apply").disabled = !!busy || !block || ($("text").value === (block.new ?? "") && $("mood").value === usual(block));
 }
 
+/** Lines without a bubble that were left as they are, such as stray letters, are not shown. */
+const worth = (block) => block.plain || block.new || /\p{L}{2}/u.test(block.text);
+
+/** All lines of the page; the chosen one opens for changes. */
+function listLines() {
+  $("lines").append($("editor")); // keep it when the list is emptied
+  let number = 0;
+  $("list").replaceChildren(...bubbles.flatMap((block, i) => {
+    if (!worth(block)) return [];
+    const item = document.createElement("li"), row = document.createElement("button");
+    const english = document.createElement("span"), text = document.createElement("span");
+    item.dataset.bubble = i;
+    number += 1;
+    row.dataset.number = number;
+    document.querySelectorAll(`.mark-box[data-bubble="${i}"]`).forEach((m) => { m.dataset.number = number; });
+    english.textContent = block.text;
+    english.className = "english";
+    text.textContent = block.new ?? "";
+    row.append(english, text);
+    row.onclick = () => choose(chosen === i ? -1 : i);
+    // Pointing at a line shows where it is on the page.
+    row.onmouseenter = row.onmouseleave = (e) =>
+      document.querySelectorAll(`.mark-box[data-bubble="${i}"]`).forEach((m) => m.classList.toggle("near", e.type === "mouseenter"));
+    item.append(row);
+    return [item];
+  }));
+  $("line-count").textContent = number || "";
+  $("hint").textContent = !number ? (pages[current].done ? "No text was found on this page." : "The lines of this page show up here once it is translated.")
+    : "Click a line or a bubble to change its words or font.";
+}
+
 const usual = (block) => block.mood ?? (block.shape === "box" ? "narration" : "speech");
 
 async function select(index, keep = -1) {
   current = index;
   const page = pages[index];
+  page.row.scrollIntoView({ block: "nearest" });
   const found = await invoke("bubbles", { index }).catch((e) => (tell("Something went wrong", e), []));
   if (current !== index) return; // another page was chosen meanwhile
   bubbles = found;
@@ -143,7 +187,7 @@ async function select(index, keep = -1) {
     const sheet = $(side).querySelector(".page");
     sheet.querySelectorAll(".mark-box").forEach((m) => m.remove());
     bubbles.forEach((block, i) => {
-      if (!block.plain && !block.new && !/\p{L}{2}/u.test(block.text)) return;
+      if (!worth(block)) return;
       const mark = document.createElement("button");
       const [x, y, w, h] = block.box;
       mark.className = "mark-box";
@@ -154,15 +198,21 @@ async function select(index, keep = -1) {
       sheet.append(mark);
     });
   }
+  listLines();
   choose(keep < bubbles.length ? keep : -1);
 }
 
 function choose(index) {
   chosen = index;
   document.querySelectorAll(".mark-box").forEach((m) => m.classList.toggle("on", +m.dataset.bubble === index));
-  const block = bubbles[index];
-  if (block) {
-    $("english").textContent = block.text;
+  const block = bubbles[index], item = $("list").querySelector(`li[data-bubble="${index}"]`);
+  $("list").querySelectorAll("li").forEach((li) => li.classList.toggle("on", li === item));
+  $("editor").hidden = !item;
+  if (item) {
+    tab("lines");
+    item.append($("editor"));
+    item.scrollIntoView({ block: "nearest" });
+    if (!$("view").contains(document.activeElement)) $("text").focus({ preventScroll: true });
     $("text").value = block.new ?? "";
     $("mood").value = usual(block);
   }
@@ -200,17 +250,20 @@ async function job(kind, text, work) {
 }
 
 async function open(path) {
-  if (!path || busy) return;
+  if (!path || busy || !(await keepStory())) return;
   const found = await job("open", "Opening…", () => invoke("open_folder", { path }));
   if (!found) return;
   // The same folder is opened again when the language changes.
   const again = path === folder && found.pages.length === pages.length;
   folder = path;
   pages = found.pages;
+  version += 1;
+  listPages();
   if (!again) ticked.clear();
   $("name").textContent = found.name;
   status(`${pages.length} pages, ${pages.filter((p) => p.done).length} translated`);
   await select(again ? current : 0);
+  await showStory();
 }
 
 const language = () => languages.find((l) => l.code === settings.language) ?? languages[0];
@@ -223,6 +276,7 @@ function showLanguage() {
 }
 /** Each language has its own results, so the folder is opened again. */
 async function setLanguage(code) {
+  if (!(await keepStory())) return showLanguage();
   // "Two classmates, tớ/cậu" helps only in Vietnamese, so the notes are kept apart.
   const kept = { ...settings.otherNotes, [settings.language]: settings.notes };
   settings = { ...settings, language: code, notes: kept[code] ?? "", otherNotes: kept };
@@ -237,6 +291,8 @@ async function pickFolder() {
 
 let fluxSize = 0, stopped = false, painted = { pages: 0, patches: 0 };
 async function translate(only = null) {
+  // What was written under Story counts, also without pressing Save.
+  if (busy || !(await keepStory())) return;
   failures = [];
   stopped = false;
   await job("translate", "Starting…", async () => {
@@ -267,10 +323,44 @@ $("again").onclick = async () => {
 };
 $("choose").onclick = $("choose-first").onclick = pickFolder;
 $("reveal").onclick = () => invoke("reveal", { index: current }).catch((e) => tell("Something went wrong", e));
-$("large").onclick = () => {
-  const on = $("view").classList.toggle("large");
-  $("large").setAttribute("aria-pressed", on);
-};
+$("previous").onclick = () => current > 0 && select(current - 1);
+$("next").onclick = () => current < pages.length - 1 && select(current + 1);
+
+/** Which of the two pages is shown: original, result or both. */
+function look(at) {
+  $("view").dataset.show = at;
+  document.querySelectorAll("#tools [data-show]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.show === at));
+}
+function keepLook(at) {
+  localStorage.setItem("look", at);
+  look(at);
+}
+document.querySelectorAll("#tools [data-show]").forEach((b) => { b.onclick = () => keepLook(b.dataset.show); });
+look(localStorage.getItem("look") ?? "both");
+$("wide").onclick = () => $("wide").setAttribute("aria-pressed", $("view").classList.toggle("wide"));
+
+const writing = () => document.querySelector("dialog[open]") || /^(TEXTAREA|SELECT|INPUT)$/.test(document.activeElement?.tagName) && document.activeElement.type !== "checkbox";
+addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && chosen >= 0 && !document.querySelector("dialog[open]")) return choose(-1);
+  if (!pages.length || writing() || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === "ArrowLeft") $("previous").click();
+  else if (e.key === "ArrowRight") $("next").click();
+  else if (e.key.toLowerCase() === "o") look("original");
+  else return;
+  e.preventDefault();
+});
+addEventListener("keyup", (e) => { if (e.key.toLowerCase() === "o") look(localStorage.getItem("look") ?? "both"); });
+addEventListener("blur", () => look(localStorage.getItem("look") ?? "both"));
+
+function tab(name) {
+  for (const each of ["lines", "story"]) {
+    $(each).hidden = each !== name;
+    $(`tab-${each}`).setAttribute("aria-selected", each === name);
+  }
+}
+$("tab-lines").onclick = () => tab("lines");
+$("tab-story").onclick = () => tab("story");
+tab("lines");
 
 $("mood").replaceChildren(...moods.map((m) => new Option(m[0].toUpperCase() + m.slice(1), m)));
 $("text").oninput = $("mood").onchange = changed;
@@ -302,14 +392,13 @@ async function findModels() {
 }
 function keepSettings() {
   settings = {
-    ...settings, model: $("model").value || settings.model, notes: $("notes").value,
+    ...settings, model: $("model").value || settings.model,
     address: $("address").value.trim() || "http://127.0.0.1:11434", leftToRight: $("direction").value === "ltr",
     outside: $("outside").checked, flux: $("flux").checked, updates: $("updates").checked,
   };
   return invoke("save_settings", { settings }).catch((e) => tell("Could not save the options", e));
 }
 $("open-options").onclick = () => {
-  $("notes").value = settings.notes;
   $("address").value = settings.address;
   $("outside").checked = settings.outside;
   $("flux").checked = settings.flux;
@@ -319,20 +408,37 @@ $("open-options").onclick = () => {
   findModels();
   $("options").showModal();
 };
-$("open-story").onclick = async () => {
+async function showStory() {
+  if (!pages.length) return;
   const story = await invoke("story").catch((e) => { tell("Could not open the story", e); });
   if (!story) return;
   $("people").value = story.people.join("\n");
   $("people").placeholder = language().people;
   $("names").value = story.names.join(", ");
-  $("story").returnValue = "";
-  $("story").showModal();
-};
-$("story").addEventListener("close", async () => {
-  if ($("story").returnValue !== "yes") return;
+  $("notes").value = settings.notes;
+  storyWas = storyText();
+}
+let storyWas = "";
+const storyText = () => ["people", "names", "notes"].map((id) => $(id).value).join("\0");
+/** Saves the story if it was changed. */
+async function keepStory() {
+  if (storyText() === storyWas || !pages.length) return true;
   const people = $("people").value.split("\n"), names = $("names").value.split(/[,\n]/);
-  await invoke("save_story", { people, names }).then(() => status("Saved"), (e) => tell("Could not save the story", e));
-});
+  settings = { ...settings, notes: $("notes").value };
+  try {
+    await invoke("save_story", { people, names });
+    await invoke("save_settings", { settings });
+  } catch (error) {
+    tell("Could not save the story", error);
+    return false;
+  }
+  storyWas = storyText();
+  return true;
+}
+$("story").onsubmit = async (e) => {
+  e.preventDefault();
+  if (await keepStory()) status("Saved");
+};
 $("address").onchange = async () => { await keepSettings(); findModels(); };
 $("options").addEventListener("close", async () => { await keepSettings(); show(); });
 
@@ -406,6 +512,8 @@ listen("page-done", ({ payload: { index, error, art } }) => {
   }
   if (index === current) select(index);
   else show();
+  // New names were found; what is being written stays.
+  if (storyText() === storyWas) showStory();
 });
 listen("dropped", ({ payload }) => open(payload));
 
