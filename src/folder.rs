@@ -1,6 +1,7 @@
 //! Works through a folder of pages. The originals are never changed.
 use crate::{
     flux,
+    language::Language,
     learn::Memory,
     letter::{self, Styles},
     model::{self, Settings},
@@ -72,10 +73,10 @@ pub fn find_pages(folder: &Path) -> Result<Vec<PathBuf>> {
 }
 
 /// The pages in a folder, and where their results go: page.jpg becomes page.png
-/// in FOLDER-translate, but both are kept if page.jpg and page.webp exist.
-pub fn open(folder: &Path) -> Result<Vec<Page>> {
+/// in FOLDER-translate (or FOLDER-translate-es and so on), but both are kept if page.jpg and page.webp exist.
+pub fn open(folder: &Path, language: &Language) -> Result<Vec<Page>> {
     let name = folder.file_name().context("choose a folder of pages, not a whole disk")?.to_string_lossy();
-    let out = folder.with_file_name(format!("{name}-translate"));
+    let out = folder.with_file_name(format!("{name}{}", language.ending()));
     let files = find_pages(folder)?;
     if files.is_empty() {
         bail!("There are no PNG, JPG or WebP pages in “{name}”.");
@@ -139,6 +140,7 @@ pub fn redraw(page: &Page, blocks: &[Block], styles: &Styles, memory: &Memory) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::language;
 
     #[test]
     fn pages_sort_naturally_and_keep_apart() {
@@ -147,11 +149,13 @@ mod tests {
         for name in ["p10.png", "p2.JPG", "p1.webp", "p1.png", ".hidden.png", "notes.txt"] {
             std::fs::write(dir.join(name), "x").unwrap();
         }
-        let pages = open(&dir).unwrap();
+        let pages = open(&dir, language::find("vi")).unwrap();
         let results: Vec<String> =
             pages.iter().map(|p| p.result.file_name().unwrap().to_string_lossy().into_owned()).collect();
         assert_eq!(results, ["p1.png.png", "p1.webp.png", "p2.png", "p10.png"]);
         assert!(pages[0].result.parent().unwrap().to_string_lossy().ends_with("-folder-translate"));
+        let spanish = open(&dir, language::find("es")).unwrap();
+        assert!(spanish[0].result.parent().unwrap().to_string_lossy().ends_with("-folder-translate-es"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -1,4 +1,4 @@
-//! Draws the Vietnamese text in the shape of its bubble or box.
+//! Draws the translated text in the shape of its bubble or box.
 use crate::{
     flux,
     page::{self, Block, Color, Rect},
@@ -96,13 +96,17 @@ impl Face {
         (capital > 0.0).then(|| Face { name: name.into(), data: data.clone(), index, squeeze, weight, small, capital })
     }
 
-    /// The style's font if it has every letter, or else a common one that does.
-    pub fn choose(style: &Style, text: &str) -> Result<Face> {
+    /// The mood's font if it has every letter, or else that of a similar mood, or a common one.
+    /// Many comic fonts were made for one language and lack letters such as ñ or ö.
+    pub fn choose(styles: &Styles, mood: &str, text: &str) -> Result<Face> {
+        let similar: &[&str] = if ["shout", "angry", "scary"].contains(&mood) { &["angry", "shout"] } else { &[] };
+        let own = styles.get(mood).unwrap_or(&styles["speech"]);
+        let wanted = std::iter::once(own).chain(similar.iter().chain(&["speech"]).filter_map(|m| styles.get(*m)));
         let fallback = ["ChalkboardSE-Regular", "ComicSansMS", "HelveticaNeue-Bold", "Arial-BoldMT", "SegoeUI-Bold"];
-        (std::iter::once((style.font.as_str(), style.squeeze, style.weight)).chain(fallback.map(|f| (f, 1.0, 0.0))))
+        (wanted.map(|s| (s.font.as_str(), s.squeeze, s.weight)).chain(fallback.map(|f| (f, 1.0, 0.0))))
             .filter_map(|(name, squeeze, weight)| Face::open(name, squeeze, weight))
             .find(|face| face.has(text))
-            .context("found no font with Vietnamese letters")
+            .context("found no font with all the letters of this text")
     }
 
     fn has(&self, text: &str) -> bool {
@@ -313,6 +317,18 @@ impl<'a> Room<'a> {
     }
 }
 
+/// The parts between which a line may end. French puts a space before "!", but never a new line.
+fn split(text: &str) -> Vec<String> {
+    let mut words: Vec<String> = vec![];
+    for word in text.split_whitespace() {
+        match words.last_mut() {
+            Some(last) if last == "«" || word.chars().all(|c| "!?:;»".contains(c)) => *last += &format!(" {word}"),
+            _ => words.push(word.into()),
+        }
+    }
+    words
+}
+
 /// The words of one text and their widths when capitals are one pixel tall.
 struct Words {
     words: Vec<String>,
@@ -474,8 +490,8 @@ pub fn write(
         }
         let mood = block.mood.clone().unwrap_or(if rooms[i].is_box { "narration" } else { "speech" }.into());
         let style = styles.get(&mood).unwrap_or(&styles["speech"]);
-        let face = Face::choose(style, text)?;
-        let words = face.set(text).split_whitespace().map(String::from).collect();
+        let face = Face::choose(styles, &mood, text)?;
+        let words = split(&face.set(text));
         let words = Words::new(words, |s| face.width(s));
         // Lettering that was clearly larger than the rest stays larger.
         let own = block.line_height * h;
@@ -563,6 +579,12 @@ mod tests {
         let words = "a bb ccc dd eee ff ggg hh iii jj kkk ll mmm nn".split(' ').map(String::from).collect();
         let words = Words::new(words, |s| s.len() as f64);
         layout(&words, 12.0, room).unwrap().iter().map(|l| l.text.len()).collect()
+    }
+
+    #[test]
+    fn french_marks_stay_with_their_word() {
+        assert_eq!(split("« Quoi » ? Non !"), ["« Quoi » ?", "Non !"]);
+        assert_eq!(split("! Wait... what?!"), ["!", "Wait...", "what?!"]);
     }
 
     #[test]

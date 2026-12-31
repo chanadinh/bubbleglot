@@ -1,16 +1,19 @@
 //! The same tool for the command line.
 use anyhow::{Context, Result, bail};
-use manga::{flux, folder, learn::Memory, letter, model::{self, Settings}, page};
+use manga::{flux, folder, language, learn::Memory, letter, model::{self, Settings}, page};
 use std::sync::atomic::AtomicBool;
 
 const HELP: &str = "\
-manga translate FOLDER [--page NAME] [--redo] [--ltr] [--notes TEXT] [--model NAME] [--address URL]
+manga translate FOLDER [--to LANGUAGE]      vi, id, es, pt, fr, de or it
+                [--page NAME] [--redo] [--ltr] [--notes TEXT] [--model NAME] [--address URL]
                 [--bubbles-only]            leaves text on artwork as it is
-manga redraw    FOLDER [--page NAME]        draws again after you change the .json files
-manga paint     FOLDER [--page NAME]        FLUX redraws the art behind removed text
+manga redraw    FOLDER [--to LANGUAGE] [--page NAME]
+                                            draws again after you change the .json files
+manga paint     FOLDER [--to LANGUAGE] [--page NAME]
+                                            FLUX redraws the art behind removed text
                                             (downloads it first if needed, 5 GB)
-manga learn     ENGLISH_FOLDER VIETNAMESE_FOLDER
-manga learn     LINES.txt                   lines like: Are you okay? = Có sao không?
+manga learn     ENGLISH_FOLDER TRANSLATED_FOLDER [--to LANGUAGE]
+manga learn     LINES.txt [--to LANGUAGE]   lines like: Are you okay? = Có sao không?
 manga read      IMAGE [LANGUAGE]            shows the text it finds
 manga write     IMAGE NOTES.json OUT.png    draws one page";
 
@@ -25,6 +28,13 @@ fn main() -> Result<()> {
             "--bubbles-only" => settings.outside = false,
             "--redo" => redo = true,
             "--page" => only = Some(value()?),
+            "--to" => {
+                let code = value()?;
+                if language::find(&code).code != code {
+                    bail!("unknown language {code}\n\n{HELP}");
+                }
+                settings.language = code;
+            }
             "--notes" => settings.notes = value()?,
             "--model" => settings.model = value()?,
             "--address" => settings.address = value()?,
@@ -33,7 +43,7 @@ fn main() -> Result<()> {
         }
     }
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    let (styles, memory) = (letter::styles()?, Memory::default());
+    let (styles, memory) = (letter::styles()?, Memory::new(settings.language()));
     match names[..] {
         ["read", image] => print_blocks(image, "en-US"),
         ["read", image, language] => print_blocks(image, language),
@@ -44,8 +54,8 @@ fn main() -> Result<()> {
             report.no_room.iter().for_each(|t| println!("no room for: {t}"));
             Ok(())
         }
-        ["learn", english, vietnamese] => {
-            let (e, v) = (std::path::absolute(english)?, std::path::absolute(vietnamese)?);
+        ["learn", english, translated] => {
+            let (e, v) = (std::path::absolute(english)?, std::path::absolute(translated)?);
             println!("Learned {} lines", memory.from_pages(&e, &v)?);
             Ok(())
         }
@@ -60,7 +70,7 @@ fn main() -> Result<()> {
                 model.install(&AtomicBool::new(false), |_| {})?;
             }
             model::unload(&settings);
-            for page in folder::open(&std::path::absolute(folder)?)? {
+            for page in folder::open(&std::path::absolute(folder)?, settings.language())? {
                 if only.as_ref().map_or(page.needs_art(), |name| *name == page.name()) {
                     folder::paint(&page, &model, &styles, &AtomicBool::new(false), |patch, patches, step| {
                         println!("{}: patch {} of {patches}, step {step} of {}", page.name(), patch + 1, flux::STEPS);
@@ -72,7 +82,7 @@ fn main() -> Result<()> {
         }
         [action @ ("translate" | "redraw"), folder] => {
             let mut failed = 0;
-            for page in folder::open(&std::path::absolute(folder)?)? {
+            for page in folder::open(&std::path::absolute(folder)?, settings.language())? {
                 let wanted = match &only {
                     Some(name) => *name == page.name(),
                     None => action == "redraw" && page.done() || action == "translate" && (redo || !page.done()),

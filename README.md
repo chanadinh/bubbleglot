@@ -1,6 +1,7 @@
 <p align="center"><img src="docs/banner.png" alt="BubbleGlot: comics that speak your language. Free, private, on your own computer."></p>
 <p align="center">
-  English manga in, Vietnamese manga out. Free, private and on your own computer.<br>
+  English manga in, your language out. Free, private and on your own computer.<br>
+  Vietnamese · Indonesian · Spanish · Brazilian Portuguese · French · German · Italian<br>
   <a href="https://github.com/chanadinh/bubbleglot/releases/latest"><b>Download for Mac and Windows</b></a> · <a href="README.vi.md">Tiếng Việt</a>
 </p>
 <p align="center">
@@ -12,15 +13,18 @@
 ![An English comic page, and the same page lettered in Vietnamese by BubbleGlot](docs/before-after.jpg)
 
 Drop in a folder of pages. BubbleGlot finds the text, translates it with an AI model that runs on your computer,
-erases the English and letters the Vietnamese so that it fits every bubble. No account, no API key, no cost per
+erases the English and letters the translation so that it fits every bubble. No account, no API key, no cost per
 page, and no page ever leaves your computer.
 
 ## Why it's different
 
-- **It sounds like people talking.** Vietnamese needs the right tớ/cậu, tao/mày or anh/em. The model first works
-  out who speaks to whom, and you can describe the characters in one line.
+- **It sounds like people talking.** Is it tớ/cậu or anh/em, tú or usted, du or Sie? The model first works out who
+  speaks to whom, and you can describe the characters in one line.
 - **It learns your style.** Correct a bubble and later pages follow your wording. It can also learn from pages you
   already translated.
+- **Mature (18+) comics too.** Online translators often refuse or soften adult dialogue. The suggested model is
+  uncensored and runs on your computer, so you can translate it, edit every line and letter it in private. For
+  adults only, and never for sexual content involving minors.
 - **It letters like a comic.** Text is shaped to the bubble, boxes stay boxes, and shouting, thoughts and whispers
   get their own fonts.
 - **It cleans up the artwork.** Text on the drawing is erased and the art behind it rebuilt. Optionally FLUX.2
@@ -40,9 +44,9 @@ page, and no page ever leaves your computer.
    ```
 
    Any other Ollama model works too; choose it in Options.
-3. **Drop in a folder** of PNG, JPG or WebP pages and press Translate. Tick pages to do only those.
+3. **Choose your language and drop in a folder** of PNG, JPG or WebP pages, then press Translate. Tick pages to do only those.
 
-Results go in a folder next to yours, ending in `-translate`. Your originals are never changed. On a MacBook Air
+Results go in a folder next to yours, ending in `-translate` (or `-translate-es` and so on for the other languages). Your originals are never changed. On a MacBook Air
 M2 with 16 GB, a page takes about 1 to 3 minutes.
 
 ### Mac (Apple silicon)
@@ -76,7 +80,7 @@ changed. On a Mac it needs macOS 26 and 16 GB of memory; on Windows a graphics c
 or more.
 
 **Fonts.** Comic fonts belong to their makers, so they are not included; without them BubbleGlot uses a system
-font. The names it looks for are in [fonts.json](fonts.json). Install those, or on Windows put them in a `fonts`
+font. When a font lacks letters of your language, it takes the font of a similar mood. The names it looks for are in [fonts.json](fonts.json). Install those, or on Windows put them in a `fonts`
 folder next to the app. To use others, save your own `fonts.json` in the app's folder: `~/Library/Application Support/BubbleGlot`
 on a Mac, `%APPDATA%\BubbleGlot` on Windows.
 
@@ -86,7 +90,12 @@ off in Options.
 **What goes online.** Only the check for updates and the FLUX download. Pages and text stay on your computer, unless
 you point BubbleGlot at an Ollama on another machine.
 
-**Limits.** It translates English to Vietnamese only, and AI makes mistakes: read the pages before you share them.
+**Languages.** The original has to be in English. Vietnamese has been used and tuned the most; the other languages
+are new. If something sounds wrong in yours, or you miss one, [tell me](https://github.com/chanadinh/bubbleglot/issues):
+adding a language that uses the Latin alphabet takes one short entry in [src/language.rs](src/language.rs).
+Learned lines and notes are kept apart for each language.
+
+**Limits.** AI makes mistakes: read the pages before you share them.
 Please use it for comics that you have the right to translate.
 
 ## Build it

@@ -3,6 +3,7 @@ const { listen } = window.__TAURI__.event;
 const $ = (id) => document.getElementById(id);
 const moods = ["speech", "narration", "thought", "shout", "angry", "whisper", "nervous", "happy", "scary"];
 
+let languages = [], folder = "";
 let pages = [], current = -1, bubbles = [], chosen = -1;
 let ticked = new Set(), lastTick = 0;
 let busy = "", settings = {}, version = 0, failures = [];
@@ -18,6 +19,7 @@ function show() {
   $("again").disabled = !!busy || !page?.done;
   $("reveal").disabled = !page?.done;
   for (const id of ["choose", "choose-first", "learn-text"]) $(id).disabled = !!busy;
+  for (const list of document.querySelectorAll(".language")) list.disabled = !!busy;
   $("learn-pages").disabled = !!busy || !pages.length;
   $("forget").disabled = !!busy || $("count").textContent === "0";
   $("restart").disabled = !!busy;
@@ -199,13 +201,34 @@ async function job(kind, text, work) {
 
 async function open(path) {
   if (!path || busy) return;
-  const folder = await job("open", "Opening…", () => invoke("open_folder", { path }));
-  if (!folder) return;
-  pages = folder.pages;
-  ticked.clear();
-  $("name").textContent = folder.name;
+  const found = await job("open", "Opening…", () => invoke("open_folder", { path }));
+  if (!found) return;
+  // The same folder is opened again when the language changes.
+  const again = path === folder && found.pages.length === pages.length;
+  folder = path;
+  pages = found.pages;
+  if (!again) ticked.clear();
+  $("name").textContent = found.name;
   status(`${pages.length} pages, ${pages.filter((p) => p.done).length} translated`);
-  await select(0);
+  await select(again ? current : 0);
+}
+
+const language = () => languages.find((l) => l.code === settings.language) ?? languages[0];
+function showLanguage() {
+  const { code, name, notes, line } = language();
+  for (const list of document.querySelectorAll(".language")) list.value = code;
+  for (const place of document.querySelectorAll(".language-name")) place.textContent = name;
+  $("notes").placeholder = `For example: ${notes}`;
+  $("line").textContent = line;
+}
+/** Each language has its own results, so the folder is opened again. */
+async function setLanguage(code) {
+  // "Two classmates, tớ/cậu" helps only in Vietnamese, so the notes are kept apart.
+  const kept = { ...settings.otherNotes, [settings.language]: settings.notes };
+  settings = { ...settings, language: code, notes: kept[code] ?? "", otherNotes: kept };
+  showLanguage();
+  await invoke("save_settings", { settings }).catch((e) => tell("Could not save the language", e));
+  if (folder) await open(folder);
 }
 
 async function pickFolder() {
@@ -326,10 +349,10 @@ async function learn(path) {
   if (lines !== undefined) status(`Learned ${lines} lines`);
   count();
 }
-$("learn-pages").onclick = async () => learn(await invoke("pick_folder", { title: "Choose the same pages in Vietnamese" }));
+$("learn-pages").onclick = async () => learn(await invoke("pick_folder", { title: `Choose the same pages in ${language().name}` }));
 $("learn-text").onclick = async () => learn(await invoke("pick_text"));
 $("forget").onclick = async () => {
-  if (!(await ask("Forget all learned lines?", "The list goes to the Trash or Recycle Bin. Your pages stay as they are.", "Forget"))) return;
+  if (!(await ask("Forget all learned lines?", "This is for all languages. The list goes to the Trash or Recycle Bin. Your pages stay as they are.", "Forget"))) return;
   await job("forget", "", () => invoke("forget"));
   count();
 };
@@ -393,8 +416,14 @@ $("find-update").onclick = async () => {
 };
 
 invoke("version").then((v) => { $("version").textContent = v; });
-invoke("settings").then((s) => {
-  settings = s;
+Promise.all([invoke("settings"), invoke("languages")]).then(([s, all]) => {
+  [settings, languages] = [s, all];
+  for (const list of document.querySelectorAll(".language")) {
+    list.replaceChildren(...all.map((l) => new Option(l.own, l.code)));
+    list.onchange = () => setLanguage(list.value);
+  }
+  // The first time, start with the language of this computer if it is on the list.
+  if (settings.language) showLanguage();
+  else setLanguage(all.find((l) => l.code === navigator.language.slice(0, 2).toLowerCase())?.code ?? all[0].code);
   if (s.updates) findUpdate().catch(() => {}); // no connection is not worth a message here
 });
-count();

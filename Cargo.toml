@@ -1,8 +1,8 @@
 [package]
 name = "bubbleglot"
-version = "2.3.0"
+version = "2.4.0"
 edition = "2024"
-description = "Translates English manga and comics into Vietnamese on your own computer"
+description = "Translates English manga and comics into your language on your own computer"
 license = "MIT"
 repository = "https://github.com/chanadinh/bubbleglot"
 default-run = "bubbleglot"

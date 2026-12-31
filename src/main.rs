@@ -3,6 +3,7 @@
 use manga::{
     flux,
     folder::{self, Page},
+    language::{self, Language},
     learn::Memory,
     letter,
     model::{self, Settings},
@@ -77,6 +78,11 @@ struct FolderInfo {
     pages: Vec<PageInfo>,
 }
 
+/// The learned lines in the chosen language.
+fn memory() -> Memory {
+    Memory::new(Settings::load().language())
+}
+
 impl App {
     fn page(&self, index: usize) -> Answer<Page> {
         self.open.lock().unwrap().pages.get(index).cloned().ok_or("That page is no longer open.".into())
@@ -87,7 +93,7 @@ impl App {
 fn open_folder(path: PathBuf, app: Shared) -> Answer<FolderInfo> {
     let _work = Work::start(&app)?;
     let folder = if path.is_dir() { path } else { path.parent().unwrap_or(Path::new("")).to_path_buf() };
-    let pages = folder::open(&folder).map_err(said)?;
+    let pages = folder::open(&folder, Settings::load().language()).map_err(said)?;
     let info = FolderInfo {
         name: folder.file_name().unwrap_or_default().to_string_lossy().into_owned(),
         pages: pages.iter().map(|p| PageInfo { name: p.name(), done: p.done(), art: p.needs_art() }).collect(),
@@ -143,7 +149,7 @@ struct Done {
 fn translate(only: Option<Vec<usize>>, app: Shared, handle: AppHandle) -> Answer<()> {
     let work = Work::start(&app)?;
     let stopped = || work.0.stop.load(Ordering::SeqCst);
-    let (settings, styles, memory) = (Settings::load(), letter::styles().map_err(said)?, Memory::default());
+    let (settings, styles, memory) = (Settings::load(), letter::styles().map_err(said)?, memory());
     let pages = app.open.lock().unwrap().pages.clone();
     let chosen = |index: usize| only.as_ref().is_none_or(|o| o.contains(&index));
     let todo: Vec<usize> = (0..pages.len()).filter(|&i| chosen(i) && (only.is_some() || !pages[i].done())).collect();
@@ -257,29 +263,34 @@ fn apply(index: usize, bubble: usize, text: String, mood: String, app: Shared) -
         mood: block.mood.clone().unwrap_or("speech".into()),
     });
     (block.new, block.mood) = (Some(text), Some(mood));
-    folder::redraw(&page, &blocks, &letter::styles().map_err(said)?, &Memory::default()).map_err(said)
+    folder::redraw(&page, &blocks, &letter::styles().map_err(said)?, &memory()).map_err(said)
 }
 
-/// Learns from a text file, or from the open pages in Vietnamese.
+/// Learns from a text file, or from the open pages in the chosen language.
 #[tauri::command(async)]
 fn learn(path: PathBuf, app: Shared) -> Answer<usize> {
     let _work = Work::start(&app)?;
     if path.is_file() {
-        return Memory::default().from_text(&path).map_err(said);
+        return memory().from_text(&path).map_err(said);
     }
     let folder = app.open.lock().unwrap().folder.clone().ok_or("Open the English pages first.")?;
-    Memory::default().from_pages(&folder, &path).map_err(said)
+    memory().from_pages(&folder, &path).map_err(said)
 }
 
 #[tauri::command(async)]
 fn learned() -> Answer<usize> {
-    Memory::default().load().map(|e| e.len()).map_err(said)
+    memory().load().map(|e| e.len()).map_err(said)
 }
 
 #[tauri::command(async)]
 fn forget(app: Shared) -> Answer<()> {
     let _work = Work::start(&app)?;
-    trash::delete(Memory::default().0).map_err(|e| e.to_string())
+    trash::delete(memory().file).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn languages() -> &'static [Language] {
+    &language::ALL
 }
 
 #[tauri::command(async)]
@@ -352,7 +363,7 @@ fn main() {
             _ => {}
         })
         .invoke_handler(tauri::generate_handler![
-            open_folder, pick_folder, pick_text, bubbles, translate, stop, apply, learn, learned, forget, settings,
+            open_folder, pick_folder, pick_text, bubbles, translate, stop, apply, learn, learned, forget, settings, languages,
             save_settings, models, reveal, flux_missing, get_flux,
             version, find_update, restart
         ])

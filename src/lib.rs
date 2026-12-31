@@ -1,6 +1,7 @@
-//! Translates English comic pages into Vietnamese on this computer.
+//! Translates English comic pages into other languages on this computer.
 pub mod flux;
 pub mod folder;
+pub mod language;
 pub mod learn;
 pub mod letter;
 pub mod model;

@@ -64,3 +64,5 @@ dialog::backdrop { background: #0006; }
 #bar { width: 220px; flex: none; }
 #status { font-variant-numeric: tabular-nums; }
 #update-status { align-self: center; flex: 1; }
+.into { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
+figcaption select { font-weight: 600; padding-block: 1px; margin-block: -3px; color: var(--text); }

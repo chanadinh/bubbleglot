@@ -24,17 +24,18 @@
     <h1>Drop a folder of pages here</h1>
     <p>English pages as PNG, JPG or WebP. Your originals are never changed.</p>
     <button class="main" id="choose-first">Choose Folder…</button>
+    <label class="into">Translate into <select class="language"></select></label>
   </section>
   <section id="view" hidden>
     <figure id="original"><figcaption>Original</figcaption><div class="fit"><div class="page"><img alt="Original page"></div></div></figure>
-    <figure id="result"><figcaption>Vietnamese</figcaption><div class="fit"><div class="page"><img alt="Vietnamese page"></div><p class="none">Not translated yet</p></div></figure>
+    <figure id="result"><figcaption><select class="language" aria-label="Translate into"></select></figcaption><div class="fit"><div class="page"><img alt="Translated page"></div><p class="none">Not translated yet</p></div></figure>
   </section>
   <aside id="side" hidden>
     <p id="hint">Click a bubble to change its words or font.</p>
     <form id="editor" hidden>
       <h2>English</h2>
       <p id="english"></p>
-      <label for="text">Vietnamese</label>
+      <label for="text" class="language-name"></label>
       <textarea id="text" rows="6" spellcheck="false"></textarea>
       <label for="mood">Mood (decides the font)</label>
       <select id="mood"></select>
@@ -53,14 +54,14 @@
     <label class="check"><input type="checkbox" id="flux"> Redraw the art behind that text with FLUX</label>
     <p class="small">Looks best, but adds about 2 to 5 minutes for each page with such text.</p>
     <label for="notes">Who is talking, and how they should sound</label>
-    <textarea id="notes" rows="2" placeholder="For example: two classmates, tớ/cậu. The teacher says thầy/em."></textarea>
+    <textarea id="notes" rows="2" ></textarea>
     <label for="model">Model</label>
     <select id="model"></select>
     <label for="address">Ollama address</label>
     <input id="address" spellcheck="false">
     <p class="small" id="ollama"></p>
     <h3>Learned lines: <span id="count">0</span></h3>
-    <p class="small">Lines you correct are remembered and guide later pages. You can also teach the app from the open pages in Vietnamese, or from a text file with lines like: Are you okay? = Có sao không?</p>
+    <p class="small">Lines you correct are remembered and guide later pages. You can also teach the app from the open pages in <span class="language-name"></span>, or from a text file with lines like: <span id="line"></span></p>
     <p class="row"><button type="button" id="learn-pages">Learn from Pages…</button><button type="button" id="learn-text">Learn from Text File…</button><button type="button" id="forget">Forget All…</button></p>
     <h3>Version <span id="version"></span></h3>
     <label class="check"><input type="checkbox" id="updates"> Update automatically</label>

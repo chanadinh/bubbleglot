@@ -16,6 +16,9 @@ truyện không bao giờ rời khỏi máy.
   tả nhân vật bằng một câu ngắn.
 - **Học theo văn phong của bạn.** Sửa một câu thoại, các trang sau sẽ dịch theo cách đó. App cũng học được từ những
   trang bạn đã dịch sẵn.
+- **Dịch được cả truyện 18+.** Các công cụ dịch online thường từ chối hoặc nói giảm thoại người lớn. Model gợi ý không bị
+  kiểm duyệt và chạy ngay trên máy, nên bạn dịch, sửa từng câu và viết chữ hoàn toàn riêng tư. Chỉ dành cho người từ
+  18 tuổi, và tuyệt đối không dùng cho nội dung tình dục có trẻ vị thành niên.
 - **Chữ đúng kiểu truyện tranh.** Chữ xếp theo hình bong bóng, khung vuông ra khung vuông; tiếng hét, suy nghĩ, thì
   thầm có font riêng.
 - **Xóa chữ trên tranh.** Chữ nằm trên hình được xóa và phần tranh phía sau được vẽ lại. Có thể dùng thêm FLUX.2,
@@ -50,7 +53,8 @@ mỗi trang mất khoảng 1 đến 3 phút.
 
 ## Lưu ý
 
-- App chỉ dịch từ Anh sang Việt. AI vẫn có lúc dịch sai, nên hãy đọc lại trước khi chia sẻ. Bấm vào bong bóng để sửa.
+- Truyện gốc phải là tiếng Anh. Ngoài tiếng Việt, app còn dịch sang tiếng Indonesia, Tây Ban Nha, Bồ Đào Nha
+  (Brazil), Pháp, Đức và Ý. AI vẫn có lúc dịch sai, nên hãy đọc lại trước khi chia sẻ. Bấm vào bong bóng để sửa.
 - Font truyện tranh có bản quyền nên không đi kèm app. Danh sách font nằm trong [fonts.json](fonts.json).
 - Hãy dùng cho những truyện bạn có quyền dịch.
 

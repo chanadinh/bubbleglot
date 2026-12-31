@@ -68,7 +68,11 @@ pub fn lines(p: &RgbaImage, language: &str, _exact: bool) -> Result<Vec<Line>> {
                 "Windows can't read English yet. Open Settings > Time & language > Language & region, \
                  add English (United States), then try again."
             ),
-            _ => anyhow!("Windows can't read Vietnamese pages. Teach the app with a text file instead."),
+            "vi-VT" => anyhow!("Windows can't read Vietnamese pages. Teach the app with a text file instead."),
+            _ => anyhow!(
+                "Windows can't read that language yet. Add it in Settings > Time & language > Language & region, \
+                 or teach the app with a text file instead."
+            ),
         })?;
     // Windows reads small lettering better when it is larger.
     let most = OcrEngine::MaxImageDimension()?;
