@@ -8,8 +8,8 @@ use std::{
     process::{Command, Stdio},
 };
 
-const PROJECT: &str = "chanadinh/manga-translator";
-const FILE: &str = if cfg!(windows) { "Manga-Translator-Setup.exe" } else { "Manga-Translator-Mac.zip" };
+const PROJECT: &str = "chanadinh/bubbleglot";
+const FILE: &str = if cfg!(windows) { "BubbleGlot-Setup.exe" } else { "BubbleGlot-Mac.zip" };
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Deserialize)]
@@ -56,12 +56,6 @@ fn installed() -> Option<PathBuf> {
     (fixed && writable && app.extension()? == "app").then(|| app.into())
 }
 
-/// GitHub's own tool. While the project is private, only its signed-in user can see the releases.
-fn gh() -> Command {
-    let places = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh", r"C:\Program Files\GitHub CLI\gh.exe"];
-    command(places.iter().map(Path::new).find(|p| p.exists()).unwrap_or(Path::new("gh")))
-}
-
 fn output(mut program: Command) -> Result<Vec<u8>> {
     let done = program.stderr(Stdio::null()).output()?;
     ensure!(done.status.success(), "no answer");
@@ -74,24 +68,15 @@ fn curl(address: &str) -> Command {
     curl
 }
 
-/// The newest release, and whether it took `gh` to see it.
-fn latest() -> Result<(Release, bool)> {
-    let path = format!("repos/{PROJECT}/releases/latest");
-    if let Ok(answer) = output(curl(&format!("https://api.github.com/{path}"))) {
-        return Ok((serde_json::from_slice(&answer)?, false));
-    }
-    let mut gh = gh();
-    gh.args(["api", &path]);
-    let answer = output(gh).context(
-        "Can't see the updates. While the project on GitHub is private, this computer needs GitHub CLI: \
-         install it from cli.github.com, then run: gh auth login",
-    )?;
-    Ok((serde_json::from_slice(&answer)?, true))
+fn latest() -> Result<Release> {
+    let answer = output(curl(&format!("https://api.github.com/repos/{PROJECT}/releases/latest")))
+        .context("Can't reach GitHub to look for updates. Check the internet connection, or try again later.")?;
+    Ok(serde_json::from_slice(&answer)?)
 }
 
 /// Downloads a newer version if there is one, and checks it.
 pub fn prepare() -> Result<Option<Ready>> {
-    let (release, private) = latest()?;
+    let release = latest()?;
     let version = release.tag_name.trim_start_matches('v').to_string();
     if numbers(&version) <= numbers(VERSION) {
         return Ok(None);
@@ -104,13 +89,8 @@ pub fn prepare() -> Result<Option<Ready>> {
     let (folder, file) = (folder(), folder().join(FILE));
     std::fs::create_dir_all(&folder)?;
     if !checksum(&file).is_ok_and(|s| s == sum) {
-        let mut download = if private { gh() } else { curl(&asset.browser_download_url) };
-        if private {
-            download.args(["release", "download", &release.tag_name, "-R", PROJECT, "-p", FILE, "--clobber", "-O"]);
-        } else {
-            download.arg("-o");
-        }
-        download.arg(&file);
+        let mut download = curl(&asset.browser_download_url);
+        download.arg("-o").arg(&file);
         output(download).context("The download of the new version broke off")?;
         ensure!(checksum(&file)? == sum, "The new version arrived damaged");
     }
@@ -124,7 +104,7 @@ fn unpack(file: &Path, version: &str) -> Result<PathBuf> {
     let mut ditto = command(system("ditto"));
     ditto.args(["-x", "-k"]).arg(file).arg(&place);
     output(ditto).context("The new version could not be unpacked")?;
-    let app = place.join("Manga Translator.app");
+    let app = place.join("BubbleGlot.app");
     let mut codesign = command(system("codesign"));
     codesign.args(["--verify", "--strict"]).arg(&app);
     output(codesign).context("The new version is damaged")?;
@@ -147,7 +127,7 @@ impl Ready {
             return Ok(());
         }
         // A copy next to the old app first, so that the switch itself is only two renames.
-        let (next, last) = (self.old.with_file_name(".Manga Translator new.app"), folder().join("last.app"));
+        let (next, last) = (self.old.with_file_name(".BubbleGlot new.app"), folder().join("last.app"));
         let _ = (std::fs::remove_dir_all(&next), std::fs::remove_dir_all(&last));
         let mut ditto = command(system("ditto"));
         ditto.arg(&self.new).arg(&next);
@@ -183,7 +163,7 @@ mod tests {
             return;
         }
         let dir = std::env::temp_dir().join(format!("manga-test-{}-update", std::process::id()));
-        let (new, old) = (dir.join("new/Manga Translator.app"), dir.join("apps/Manga Translator.app"));
+        let (new, old) = (dir.join("new/BubbleGlot.app"), dir.join("apps/BubbleGlot.app"));
         for (app, text) in [(&new, "new"), (&old, "old")] {
             std::fs::create_dir_all(app).unwrap();
             std::fs::write(app.join("version"), text).unwrap();

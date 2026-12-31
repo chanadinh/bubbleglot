@@ -5,7 +5,7 @@ Unicode true
 !include LogicLib.nsh
 !include FileFunc.nsh
 
-!define NAME "Manga Translator"
+!define NAME "BubbleGlot"
 !define EXE "${NAME}.exe"
 !define UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\${NAME}"
 

@@ -179,6 +179,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "bubbleglot"
+version = "2.3.0"
+dependencies = [
+ "anyhow",
+ "dirs 6.0.0",
+ "fontdb",
+ "image",
+ "objc2",
+ "objc2-foundation",
+ "objc2-vision",
+ "regex",
+ "rustybuzz",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tiny-skia",
+ "trash",
+ "unicode-normalization",
+ "ureq",
+ "windows 0.61.3",
+]
+
+[[package]]
 name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1701,32 +1727,6 @@ name = "log"
 version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
-
-[[package]]
-name = "manga-translator"
-version = "2.2.0"
-dependencies = [
- "anyhow",
- "dirs 6.0.0",
- "fontdb",
- "image",
- "objc2",
- "objc2-foundation",
- "objc2-vision",
- "regex",
- "rustybuzz",
- "serde",
- "serde_json",
- "sha2",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tiny-skia",
- "trash",
- "unicode-normalization",
- "ureq",
- "windows 0.61.3",
-]
 
 [[package]]
 name = "markup5ever"

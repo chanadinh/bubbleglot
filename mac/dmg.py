@@ -1,5 +1,5 @@
 # The installer window, read by dmgbuild (see build-dmg.sh).
-files = ["dist/Manga Translator.app"]
+files = ["dist/BubbleGlot.app"]
 symlinks = {"Applications": "/Applications"}
 icon = "icons/icon.icns"
 background = "mac/background.tiff"
@@ -8,7 +8,7 @@ default_view = "icon-view"
 icon_size = 112
 text_size = 13
 icon_locations = {
-    "Manga Translator.app": (150, 190),
+    "BubbleGlot.app": (150, 190),
     "Applications": (450, 190),
     # Out of view for people whose Finder shows hidden files.
     ".background.tiff": (150, 700),

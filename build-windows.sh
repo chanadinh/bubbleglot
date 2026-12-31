@@ -7,10 +7,10 @@ cd "$(dirname "$0")"
 export RUSTFLAGS="--remap-path-prefix=$HOME=/home"
 cargo build --release --target x86_64-pc-windows-gnu
 from="target/x86_64-pc-windows-gnu/release"
-to="dist/Manga Translator for Windows"
+to="dist/BubbleGlot for Windows"
 rm -rf "$to"
 mkdir -p "$to/fonts"
-cp "$from/manga-translator.exe" "$to/Manga Translator.exe"
+cp "$from/bubbleglot.exe" "$to/BubbleGlot.exe"
 cp "$from/manga.exe" "$from/WebView2Loader.dll" windows/README.txt "$to/"
 # The comic fonts named in fonts.json, from this Mac.
 for font in "000SpinerRackBB-Normal.otf" "CCSpellcaster.ttf" "000 WildWords2 TB Italic.ttf" \
@@ -18,7 +18,7 @@ for font in "000SpinerRackBB-Normal.otf" "CCSpellcaster.ttf" "000 WildWords2 TB 
   "MTO Wahroonga.ttf" "000MilkMustacheBB-Bold.otf" "000 Entrails BB [TeddyBear].ttf"; do
   cp "$HOME/Library/Fonts/$font" "$to/fonts/" || echo "missing font: $font"
 done
-(cd dist && rm -f "Manga Translator for Windows.zip" && zip -qr "Manga Translator for Windows.zip" "Manga Translator for Windows")
+(cd dist && rm -f "BubbleGlot for Windows.zip" && zip -qr "BubbleGlot for Windows.zip" "BubbleGlot for Windows")
 # For sharing: the fonts belong to their makers, so they stay out.
-(cd dist && rm -f Manga-Translator-Windows.zip && zip -qr Manga-Translator-Windows.zip "Manga Translator for Windows" -x "*/fonts/*")
+(cd dist && rm -f BubbleGlot-Windows.zip && zip -qr BubbleGlot-Windows.zip "BubbleGlot for Windows" -x "*/fonts/*")
 echo "Built $to"

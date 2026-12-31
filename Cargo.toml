@@ -1,14 +1,17 @@
 [package]
-name = "manga-translator"
-version = "2.2.0"
+name = "bubbleglot"
+version = "2.3.0"
 edition = "2024"
-default-run = "manga-translator"
+description = "Translates English manga and comics into Vietnamese on your own computer"
+license = "MIT"
+repository = "https://github.com/chanadinh/bubbleglot"
+default-run = "bubbleglot"
 
 [lib]
 name = "manga"
 
 [[bin]]
-name = "manga-translator"
+name = "bubbleglot"
 path = "src/main.rs"
 
 [[bin]]

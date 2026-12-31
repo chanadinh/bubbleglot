@@ -146,9 +146,23 @@ pub fn translate(
                 "type": "object", "required": ["speaker", "meaning", "vietnamese", "mood"],
                 "properties": {"speaker": text, "meaning": text, "vietnamese": text,
                                "mood": {"type": "string", "enum": MOODS}}}}}});
-    let answer = chat(settings, prompt(blocks, learned, &settings.notes), format, 0.3, stop, |answer| {
-        progress(answer.matches("\"mood\"").count())
-    })?;
+    let mut tries = 0;
+    let answer = loop {
+        // Now and then a model gets stuck and writes one line into every bubble. Then it starts over.
+        let mut is_stuck = false;
+        let answer = chat(settings, prompt(blocks, learned, &settings.notes), format.clone(), 0.3, stop, |answer| {
+            progress(answer.matches("\"mood\"").count());
+            is_stuck = stuck(answer, blocks);
+            !is_stuck
+        })?;
+        tries += 1;
+        if !is_stuck {
+            break answer;
+        }
+        if tries == 4 {
+            bail!("the model keeps repeating itself on this page; try again, or choose another model in Options");
+        }
+    };
     let mut said = finish(&answer, blocks)?;
     // A failed second try must not lose the page.
     match no_english(settings, blocks, learned, &mut said, stop) {
@@ -157,8 +171,18 @@ pub fn translate(
     }
 }
 
-/// Sends one question and returns the answer. `each` sees the answer as it grows.
-fn chat(settings: &Settings, question: String, format: Value, temperature: f64, stop: &AtomicBool, mut each: impl FnMut(&str)) -> Result<String> {
+/// Whether an unfinished answer repeats a line, or has one that is far too long.
+fn stuck(answer: &str, blocks: &[&Block]) -> bool {
+    static LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""vietnamese":\s*"((?:[^"\\]|\\.)*)"#).unwrap());
+    let lines: Vec<(&str, &str)> =
+        LINE.captures_iter(answer).zip(blocks).map(|(c, b)| (c.get(1).unwrap().as_str(), b.text.as_str())).collect();
+    let Some((&(new, english), before)) = lines.split_last() else { return false };
+    let length = new.chars().count();
+    length > english.chars().count() * 3 + 40 || (length > 20 && before.iter().any(|l| l.0 == new && l.1 != english))
+}
+
+/// Sends one question and returns the answer. `each` sees the answer as it grows, and ends it with false.
+fn chat(settings: &Settings, question: String, format: Value, temperature: f64, stop: &AtomicBool, mut each: impl FnMut(&str) -> bool) -> Result<String> {
     let body = json!({
         "model": settings.model, "stream": true, "think": false,
         "messages": [{"role": "user", "content": question}],
@@ -185,7 +209,9 @@ fn chat(settings: &Settings, question: String, format: Value, temperature: f64, 
             bail!("Ollama: {error}");
         }
         answer += piece["message"]["content"].as_str().unwrap_or("");
-        each(&answer);
+        if !each(&answer) {
+            break;
+        }
     }
     Ok(answer)
 }
@@ -326,7 +352,7 @@ fn no_english(
                 "type": "object", "required": ["meaning", "kind", "vietnamese"],
                 "properties": {
                     "meaning": text, "kind": {"type": "string", "enum": ["name", "sound", "word"]}, "vietnamese": text}}}}});
-    let answer: Second = serde_json::from_str(&chat(settings, question, format, 0.0, stop, |_| {})?)?;
+    let answer: Second = serde_json::from_str(&chat(settings, question, format, 0.0, stop, |_| true)?)?;
     for ((text, _), word) in left.iter().zip(answer.words) {
         for (block, line) in blocks.iter().zip(said.iter_mut()) {
             if let Some(new) = fill(&block.text, &line.0, text, &word) {
@@ -428,6 +454,19 @@ mod tests {
         }
         assert!(said[0].0.contains("KOMONA") && said[8].0.contains("RIVERTOWN"));
         assert!(!said[1].0.contains("POTION") && !said[2].0.contains("TYPE") && !said[4].0.contains("LOOK"));
+    }
+
+    #[test]
+    fn a_stuck_model_is_noticed() {
+        let blocks = ["Because here is MY potion!", "Make them jealous of you!", "Make them jealous of you!"]
+            .map(|t| Block { text: t.into(), ..Block::default() });
+        let all: Vec<&Block> = blocks.iter().collect();
+        let answer = |lines: &[&str]| lines.iter().map(|l| format!("{{\"vietnamese\": \"{l}\",\"mood\":\"happy\"}},")).collect::<String>();
+        assert!(!stuck("", &all));
+        assert!(!stuck(&answer(&["Vì đây là thần dược của tôi!", "Cho họ ghen tị với bạn đi!", "Cho họ ghen tị với bạn đi!"]), &all));
+        assert!(stuck(&answer(&["Vì đây là thần dược của tôi!", "Vì đây là thần dược của tôi!"]), &all));
+        assert!(!stuck(&answer(&["Không!", "Không!"]), &all));
+        assert!(stuck(&format!("{{\"vietnamese\": \"{}", "dài quá ".repeat(20)), &all));
     }
 
     #[test]

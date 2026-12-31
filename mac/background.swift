@@ -13,7 +13,7 @@ func text(_ string: String, _ size: Double, _ weight: NSFont.Weight, _ gray: Dou
     .font: NSFont.systemFont(ofSize: size, weight: weight), .foregroundColor: NSColor(white: gray, alpha: 1)])
   line.draw(at: NSPoint(x: (w - line.size().width) / 2, y: h - top - line.size().height))
 }
-text("Drag Manga Translator to Applications", 20, .semibold, 0.13, 36)
+text("Drag BubbleGlot to Applications", 20, .semibold, 0.13, 36)
 let arrow = NSBezierPath()
 arrow.move(to: NSPoint(x: 262, y: 195)); arrow.line(to: NSPoint(x: 336, y: 195))
 arrow.move(to: NSPoint(x: 316, y: 213)); arrow.line(to: NSPoint(x: 336, y: 195)); arrow.line(to: NSPoint(x: 316, y: 177))
