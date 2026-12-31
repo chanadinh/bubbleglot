@@ -74,13 +74,17 @@ fn latest() -> Result<Release> {
     Ok(serde_json::from_slice(&answer)?)
 }
 
-/// Downloads a newer version if there is one, and checks it.
-pub fn prepare() -> Result<Option<Ready>> {
+/// Downloads the newest version if this is an older one, and checks it. `ready` is what an earlier call
+/// got ready; when an even newer version came out since then, that one takes its place.
+pub fn prepare(ready: &mut Option<Ready>) -> Result<()> {
     let release = latest()?;
     let version = release.tag_name.trim_start_matches('v').to_string();
-    if numbers(&version) <= numbers(VERSION) {
-        return Ok(None);
+    let have = ready.as_ref().map_or(VERSION, |r| &r.version);
+    if numbers(&version) <= numbers(have) {
+        return Ok(());
     }
+    // Its files are about to be replaced.
+    *ready = None;
     let Some(old) = installed() else {
         bail!("Version {version} is out. This copy can't replace itself; get the new one from github.com/{PROJECT}/releases");
     };
@@ -95,7 +99,8 @@ pub fn prepare() -> Result<Option<Ready>> {
         ensure!(checksum(&file)? == sum, "The new version arrived damaged");
     }
     let new = if cfg!(windows) { file } else { unpack(&file, &version)? };
-    Ok(Some(Ready { version, new, old }))
+    *ready = Some(Ready { version, new, old });
+    Ok(())
 }
 
 fn unpack(file: &Path, version: &str) -> Result<PathBuf> {
@@ -113,6 +118,19 @@ fn unpack(file: &Path, version: &str) -> Result<PathBuf> {
     Ok(app)
 }
 
+/// The version of an app on the Mac.
+fn version_of(app: &Path) -> Option<String> {
+    let info = std::fs::read_to_string(app.join("Contents/Info.plist")).ok()?;
+    let rest = info.split_once("<key>CFBundleShortVersionString</key>")?.1;
+    Some(rest.split_once("<string>")?.1.split_once("</string>")?.0.into())
+}
+
+fn open_again(app: &Path) -> Result<()> {
+    let mut again = command("/bin/sh");
+    again.args(["-c", "sleep 1; exec /usr/bin/open -n \"$0\""]).arg(app).spawn()?;
+    Ok(())
+}
+
 impl Ready {
     /// Puts the new version in place. The app has to close right after this.
     pub fn install(&self, restart: bool) -> Result<()> {
@@ -126,6 +144,17 @@ impl Ready {
             setup.spawn()?;
             return Ok(());
         }
+        // Someone may have put in a newer version by hand while this one was open.
+        let newer = version_of(&self.old).is_some_and(|v| numbers(&v) >= numbers(&self.version));
+        let done = if newer { Ok(()) } else { self.switch() };
+        // Also after a failure: an app that was asked to restart must not just disappear.
+        if restart {
+            open_again(&self.old)?;
+        }
+        done
+    }
+
+    fn switch(&self) -> Result<()> {
         // A copy next to the old app first, so that the switch itself is only two renames.
         let (next, last) = (self.old.with_file_name(".BubbleGlot new.app"), folder().join("last.app"));
         let _ = (std::fs::remove_dir_all(&next), std::fs::remove_dir_all(&last));
@@ -138,10 +167,6 @@ impl Ready {
             return Err(error.into());
         }
         let _ = std::fs::remove_dir_all(&self.new);
-        if restart {
-            let mut again = command("/bin/sh");
-            again.args(["-c", "sleep 1; exec /usr/bin/open -n \"$0\""]).arg(&self.old).spawn()?;
-        }
         Ok(())
     }
 }
@@ -172,6 +197,14 @@ mod tests {
         Ready { version: "9.0.0".into(), new: new.clone(), old: old.clone() }.install(false).unwrap();
         assert_eq!(std::fs::read_to_string(old.join("version")).unwrap(), "new");
         assert!(!new.exists());
+        // A newer app that is already there stays.
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::create_dir_all(old.join("Contents")).unwrap();
+        let info = "<key>CFBundleShortVersionString</key>\n<string>9.1.0</string>";
+        std::fs::write(old.join("Contents/Info.plist"), info).unwrap();
+        Ready { version: "9.0.0".into(), new: new.clone(), old: old.clone() }.install(false).unwrap();
+        assert_eq!(version_of(&old).unwrap(), "9.1.0");
+        assert!(new.exists());
         std::fs::remove_dir_all(folder().join("last.app")).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
     }

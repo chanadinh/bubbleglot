@@ -228,14 +228,12 @@ fn version() -> &'static str {
     update::VERSION
 }
 
-/// Gets a new version ready, and returns its number; none if this is the newest.
+/// Gets the newest version ready, and returns its number; none if this is the newest.
 #[tauri::command(async)]
 fn find_update(app: Shared) -> Answer<Option<String>> {
     // Only one at a time, also when the window is loaded again.
     let mut update = app.update.lock().unwrap();
-    if update.is_none() {
-        *update = update::prepare().map_err(said)?;
-    }
+    update::prepare(&mut update).map_err(said)?;
     Ok(update.as_ref().map(|u| u.version.clone()))
 }
 

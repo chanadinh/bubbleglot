@@ -109,8 +109,8 @@ or more.
 your own, save a `fonts.json` like [this one](fonts.json) in the app's folder: `~/Library/Application Support/BubbleGlot`
 on a Mac, `%APPDATA%\BubbleGlot` on Windows. Where a font is missing, or lacks a letter, the free one is used.
 
-**Updates.** BubbleGlot looks for a new version when it opens and installs it when you close it. You can turn that
-off in Options.
+**Updates.** BubbleGlot looks for the newest version when it opens and now and then after that. If you have no pages
+open, it updates right away; otherwise when you close it. You can turn that off in Options.
 
 **What goes online.** Only the check for updates and the FLUX download. Pages and text stay on your computer, unless
 you point BubbleGlot at an Ollama on another machine.

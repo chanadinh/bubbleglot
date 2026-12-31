@@ -322,7 +322,9 @@ async function setLanguage(code) {
 }
 
 async function pickFolder() {
-  open(await invoke("pick_folder", { title: "Choose a folder of English pages" }));
+  picking = true;
+  const path = await invoke("pick_folder", { title: "Choose a folder of English pages" }).finally(() => { picking = false; });
+  open(path);
 }
 
 let fluxSize = 0, stopped = false, painted = { pages: 0, patches: 0 };
@@ -558,7 +560,22 @@ listen("page-done", ({ payload: { index, error, art } }) => {
 });
 listen("dropped", ({ payload }) => open(payload));
 
-/** Gets a new version ready; it takes over when the app closes. */
+let lastCheck = 0, picking = false;
+/** Gets the newest version ready. It takes over when the app closes, or right away if nothing is open here. */
+async function keepUpdated() {
+  if (!settings.updates || Date.now() - lastCheck < 3600e3) return;
+  lastCheck = Date.now();
+  const found = await findUpdate().catch(() => {}); // no connection is not worth a message here
+  // Only one try for each version: if it does not work out, the app must not restart again and again.
+  if (!found || localStorage.getItem("tried") === found) return;
+  if (pages.length || busy || picking || document.querySelector("dialog[open]")) return;
+  localStorage.setItem("tried", found);
+  status(`Updating to version ${found}…`);
+  invoke("restart");
+}
+setInterval(keepUpdated, 600e3);
+addEventListener("focus", keepUpdated);
+
 async function findUpdate() {
   const found = await invoke("find_update");
   if (found) {
@@ -578,7 +595,12 @@ $("find-update").onclick = async () => {
   $("find-update").disabled = false;
 };
 
-invoke("version").then((v) => { $("version").textContent = v; });
+invoke("version").then((v) => {
+  $("version").textContent = v;
+  const last = localStorage.getItem("version");
+  localStorage.setItem("version", v);
+  if (last && last !== v) status(`Updated to version ${v}`);
+});
 Promise.all([invoke("settings"), invoke("languages")]).then(([s, all]) => {
   [settings, languages] = [s, all];
   for (const list of document.querySelectorAll(".language")) {
@@ -588,5 +610,5 @@ Promise.all([invoke("settings"), invoke("languages")]).then(([s, all]) => {
   // The first time, start with the language of this computer if it is on the list.
   if (settings.language) showLanguage();
   else setLanguage(all.find((l) => l.code === navigator.language.slice(0, 2).toLowerCase())?.code ?? all[0].code);
-  if (s.updates) findUpdate().catch(() => {}); // no connection is not worth a message here
+  keepUpdated();
 });

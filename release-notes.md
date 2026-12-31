@@ -6,3 +6,6 @@
 
 **Move text**
 - Drag a text on the translated page to another place. Put Back returns it.
+
+**Updates**
+- BubbleGlot now goes straight to the newest version: right after it opens, or when you close it if you have pages open. It also checks again while it stays open.
