@@ -23,7 +23,7 @@ truyện không bao giờ rời khỏi máy.
   thầm có font riêng.
 - **Xóa chữ trên tranh.** Chữ nằm trên hình được xóa và phần tranh phía sau được vẽ lại. Có thể dùng thêm FLUX.2,
   cũng chạy ngay trên máy.
-- **Nhẹ.** Chỉ khoảng 5 MB, viết bằng Rust, không cần cài Python, tự cập nhật.
+- **Nhẹ.** Chỉ khoảng 6 MB, viết bằng Rust, không cần cài Python, tự cập nhật.
 
 **Dịch cả âm thanh.** Từ phiên bản tới, 2.5.0: âm thanh vẫn là âm thanh, bong bóng gai giữ nguyên hình, và có sẵn font
 truyện tranh miễn phí.

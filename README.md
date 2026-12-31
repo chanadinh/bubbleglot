@@ -29,7 +29,7 @@ page, and no page ever leaves your computer.
   get their own fonts.
 - **It cleans up the artwork.** Text on the drawing is erased and the art behind it rebuilt. Optionally FLUX.2
   redraws it, also on your computer.
-- **It's small.** The download is about 5 MB, written in Rust, with no Python to set up. It updates itself.
+- **It's small.** The download is about 6 MB, written in Rust, with no Python to set up. It updates itself.
 
 **Sounds too.** From the next version, 2.5.0: sounds stay sounds, spiky bubbles keep their shape, and free comic fonts
 are included.
